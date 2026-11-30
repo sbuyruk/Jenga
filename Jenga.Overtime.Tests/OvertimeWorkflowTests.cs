@@ -264,6 +264,53 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Assert.Empty(_email.Messages);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OwnerCanDeleteDraftOrWithdrawnEntryAndReuseDate(bool withdraw)
+    {
+        var seed = await Reset();
+        var worker = Service("worker");
+        var input = Input();
+        input.Submit = withdraw;
+        var id = Success(await worker.SaveEntryAsync(input));
+        var entry = await Entry();
+        if (withdraw)
+        {
+            Assert.False((await worker.DeleteDraftAsync(id, entry.Version)).IsSuccess);
+            Success(await worker.WithdrawAsync(id, entry.Version));
+            Assert.False((await worker.DeleteDraftAsync(id, entry.Version)).IsSuccess);
+            entry = await Entry();
+        }
+        Success(await Service("hr", true).SetDelegationsAsync(await PersonId("other"), [seed.Worker], []));
+        Assert.False((await Service("other").DeleteDraftAsync(id, entry.Version)).IsSuccess);
+        Assert.False((await Service("manager").DeleteDraftAsync(id, entry.Version)).IsSuccess);
+
+        var messageCount = _email.Messages.Count;
+        Success(await worker.DeleteDraftAsync(id, entry.Version));
+        Assert.False((await worker.DeleteDraftAsync(id, entry.Version)).IsSuccess);
+        Assert.Equal(messageCount, _email.Messages.Count);
+        await using var db = database.CreateDbContext();
+        Assert.False(await db.OvertimeEntries.AnyAsync(x => x.Id == id));
+        Assert.False(await db.OvertimeIntervals.AnyAsync(x => x.EntryId == id));
+        Assert.Equal("worker", (await db.OvertimeEvents.SingleAsync(x => x.EntryId == id && x.Action == "Taslak silindi")).Olusturan);
+        Success(await worker.SaveEntryAsync(input));
+    }
+
+    [Theory]
+    [InlineData(OvertimeEntryStatus.Approved)]
+    [InlineData(OvertimeEntryStatus.Rejected)]
+    [InlineData(OvertimeEntryStatus.Correction)]
+    public async Task OwnerCannotDeleteReviewedEntry(OvertimeEntryStatus decision)
+    {
+        await Reset();
+        var worker = Service("worker");
+        var id = Success(await worker.SaveEntryAsync(Input()));
+        Success(await Service("manager").ReviewAsync(id, (await Entry()).Version, decision, "Yönetici kararı"));
+        Assert.False((await worker.DeleteDraftAsync(id, (await Entry()).Version)).IsSuccess);
+        Assert.Equal(decision, (await Entry()).Status);
+    }
+
     [Fact]
     public async Task MissingManagerAddressAndDeliveryFailurePreserveOvertimeTransitions()
     {

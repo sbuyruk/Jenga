@@ -501,6 +501,20 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             return true;
         }, cancellationToken);
 
+    public Task<Result<bool>> DeleteDraftAsync(int entryId, byte[] version, CancellationToken cancellationToken = default)
+        => Run(true, async (db, actor) =>
+        {
+            var entry = await db.OvertimeEntries.Include(x => x.Intervals)
+                .SingleOrDefaultAsync(x => x.Id == entryId && x.PersonelId == actor.Id, cancellationToken);
+            Require(entry is not null, "Kayıt bulunamadı.");
+            CheckVersion(entry!.Version, version);
+            Require(entry.Status == OvertimeEntryStatus.Draft && entry.PeriodId is null, "Yalnızca çizelgeye alınmamış taslak kayıtlar silinebilir.");
+            await EnsureOpen(db, entry.UnitId, entry.WorkDate, cancellationToken);
+            Audit(db, "Taslak silindi", JsonSerializer.Serialize(EntrySnapshot(entry)), entry.Id);
+            db.OvertimeEntries.Remove(entry);
+            return true;
+        }, cancellationToken);
+
     public Task<Result<bool>> ReviewAsync(int entryId, byte[] version, OvertimeEntryStatus decision, string reason, CancellationToken cancellationToken = default)
         => Run(true, async (db, actor) =>
         {

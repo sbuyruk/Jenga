@@ -45,6 +45,8 @@
                     {
                         @if (OnEdit.HasDelegate && entry.Status is OvertimeEntryStatus.Draft or OvertimeEntryStatus.Correction)
                         { <button class="btn btn-sm btn-outline-primary" disabled="@IsBusy" @onclick="() => OnEdit.InvokeAsync(entry)">Düzenle</button> }
+                        @if (OnDelete.HasDelegate && entry.Status == OvertimeEntryStatus.Draft)
+                        { <button type="button" class="btn btn-sm btn-outline-danger" disabled="@IsBusy" @onclick="() => OnDelete.InvokeAsync(entry)">Sil</button> }
                         @if (OnWithdraw.HasDelegate && entry.Status == OvertimeEntryStatus.Pending)
                         { <button class="btn btn-sm btn-outline-secondary" disabled="@IsBusy" @onclick="() => OnWithdraw.InvokeAsync(entry)">Geri Çek</button> }
                         @if (entry.Status == OvertimeEntryStatus.Pending)
@@ -113,6 +115,7 @@
     [Parameter] public bool GroupByMonth { get; set; } = true;
     [Parameter] public bool IsBusy { get; set; }
     [Parameter] public EventCallback<OvertimeEntry> OnEdit { get; set; }
+    [Parameter] public EventCallback<OvertimeEntry> OnDelete { get; set; }
     [Parameter] public EventCallback<OvertimeEntry> OnWithdraw { get; set; }
     [Parameter] public EventCallback<OvertimeEntry> OnApprove { get; set; }
     [Parameter] public EventCallback<OvertimeEntry> OnReject { get; set; }
