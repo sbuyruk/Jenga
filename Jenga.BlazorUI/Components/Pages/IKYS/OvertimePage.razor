@@ -60,8 +60,7 @@
         }
         else
         {
-            <OvertimeEntryTable Entries="_workspace.Entries" GroupByMonth="false" IsBusy="_busy" OnApprove="Approve" OnHistory="ShowHistory"
-                                OnCorrection="entry => StartReview(entry, OvertimeEntryStatus.Correction)" OnReject="entry => StartReview(entry, OvertimeEntryStatus.Rejected)" />
+            <OvertimeManagerTable Entries="_workspace.Entries" @bind-IsBusy="_busy" OnReviewed="LoadAsync" />
         }
 
 
@@ -111,7 +110,6 @@
 <OvertimeHistory Items="_history" Entry="_historyEntry" OnClose="() => _history = null" />
 <OvertimeEntryEditModal Model="_edit" IsOpen="@(_editing && (_scope is "mine" or "delegated"))" IsBusy="_busy"
                         RequirePersonSelection="@(_scope == "delegated")" People="@(_workspace?.DelegatedPeople ?? [])" OnSave="SaveEntry" OnClose="CloseEntry" />
-<OvertimeReviewModal Entry="_reviewEntry" Decision="_decision" IsBusy="_busy" OnSave="CommitReview" OnClose="CloseReview" />
 <OvertimeDateFilterModal IsOpen="_filterOpen" StartDate="_start" EndDate="_end" OnApply="ApplyFilter" OnClose="() => _filterOpen = false" />
 
 @code {
@@ -125,8 +123,6 @@
     private bool _busy = true;
     private bool _editing, _filterOpen;
     private OvertimeEntryInput _edit = new();
-    private OvertimeEntry? _reviewEntry;
-    private OvertimeEntryStatus _decision;
     private List<OvertimeEvent>? _history;
     private OvertimeEntry? _historyEntry;
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -175,7 +171,7 @@
 
     private async Task ChangeScope(string scope)
     {
-        _scope = scope; _editing = false; _reviewEntry = null; _history = null;
+        _scope = scope; _editing = false; _history = null;
         await LoadAsync();
     }
 
@@ -234,31 +230,12 @@
         }
         finally { _busy = false; }
     }
-    private void StartReview(OvertimeEntry entry, OvertimeEntryStatus decision)
-    {
-        if (_busy) return;
-        _reviewEntry = entry;
-        _decision = decision;
-    }
-    private void CloseReview()
-    {
-        if (!_busy) _reviewEntry = null;
-    }
-    private async Task CommitReview(string reason)
-    {
-        if (_busy || _reviewEntry is null) return;
-        var entry = _reviewEntry;
-        var decision = _decision;
-        await Act(async () => { var result = await Overtime.ReviewAsync(entry.Id, entry.Version, decision, reason); if (result.IsSuccess) _reviewEntry = null; return result; }, "Karar kaydedildi.");
-    }
     private async Task ShowHistory(OvertimeEntry entry)
     {
         await Act(async () => { var result = await Overtime.GetEntryHistoryAsync(entry.Id); if (result.IsSuccess) { _history = result.Value; _historyEntry = entry; } return result; }, "İşlem geçmişi açıldı.", ToastType.Info);
     }
     private Task Withdraw(OvertimeEntry entry)
         => Act(() => Overtime.WithdrawAsync(entry.Id, entry.Version), "Kayıt taslağa alındı.");
-    private Task Approve(OvertimeEntry entry)
-        => Act(() => Overtime.ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""), "Kayıt onaylandı.");
     private async Task Issue(OvertimeDelivery delivery)
     {
         await Act(async () => { var result = await Overtime.IssueUnitAsync(delivery.Id, delivery.Version); if (result.IsSuccess) Navigation.NavigateTo($"/ikys/overtime/report/{delivery.PeriodId}?unitId={delivery.UnitId}"); return result; }, "Birim çizelgesi sabitlendi.");

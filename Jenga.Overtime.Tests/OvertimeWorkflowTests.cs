@@ -459,6 +459,36 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Assert.False((await Service("").LoadAsync("mine", Monday, Monday.AddDays(6))).IsSuccess);
     }
 
+    [Theory]
+    [InlineData(OvertimeEntryStatus.Approved)]
+    [InlineData(OvertimeEntryStatus.Rejected)]
+    [InlineData(OvertimeEntryStatus.Correction)]
+    public async Task PendingReviewsShowOnlyActionableTeamEntries(OvertimeEntryStatus decision)
+    {
+        await Reset();
+        var worker = Service("worker");
+        var manager = Service("manager");
+        var draft = Input(Monday);
+        draft.Submit = false;
+        Success(await worker.SaveEntryAsync(draft));
+        var submittedId = Success(await worker.SaveEntryAsync(Input()));
+
+        var reviews = Success(await manager.GetPendingReviewsAsync());
+        Assert.Equal(reviews.Entries.Count, Success(await manager.CountPendingReviewsAsync()));
+        Assert.Equal(0, Success(await worker.CountPendingReviewsAsync()));
+        Assert.True(reviews.IsManager);
+        var entry = Assert.Single(reviews.Entries);
+        Assert.Equal(submittedId, entry.Id);
+        Assert.Single(entry.Intervals);
+        var hr = Success(await Service("hr", true).GetPendingReviewsAsync());
+        Assert.False(hr.IsManager);
+        Assert.Empty(hr.Entries);
+
+        Success(await manager.ReviewAsync(entry.Id, entry.Version, decision, "Kontrol edildi."));
+        Assert.Empty(Success(await manager.GetPendingReviewsAsync()).Entries);
+        Assert.Equal(0, Success(await manager.CountPendingReviewsAsync()));
+    }
+
     [Fact]
     public async Task CorrectionRequiresReasonAndKeepsHistoryAndConcurrency()
     {

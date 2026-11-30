@@ -1,0 +1,70 @@
+@using Jenga.DataAccess.Services.IKYS
+@using Jenga.Models.IKYS
+@inject IOvertimeService Overtime
+@inject IToastService ToastService
+
+<OvertimeEntryTable Entries="Entries" GroupByMonth="false" IsBusy="IsBusy" OnHistory="ShowHistory"
+                    OnApprove="entry => ReviewAsync(entry, OvertimeEntryStatus.Approved, string.Empty)"
+                    OnCorrection="entry => OpenReview(entry, OvertimeEntryStatus.Correction)"
+                    OnReject="entry => OpenReview(entry, OvertimeEntryStatus.Rejected)" />
+<OvertimeReviewModal Entry="_reviewEntry" Decision="_decision" IsBusy="IsBusy" OnSave="SaveReview" OnClose="() => _reviewEntry = null" />
+<OvertimeHistory Entry="_historyEntry" Items="_history" OnClose="() => _history = null" />
+
+@code {
+    [Parameter, EditorRequired] public List<OvertimeEntry> Entries { get; set; } = [];
+    [Parameter] public bool IsBusy { get; set; }
+    [Parameter] public EventCallback<bool> IsBusyChanged { get; set; }
+    [Parameter] public EventCallback OnReviewed { get; set; }
+
+    private OvertimeEntry? _reviewEntry;
+    private OvertimeEntryStatus _decision;
+    private OvertimeEntry? _historyEntry;
+    private List<OvertimeEvent>? _history;
+
+    private void OpenReview(OvertimeEntry entry, OvertimeEntryStatus decision)
+    {
+        if (IsBusy) return;
+        _reviewEntry = entry;
+        _decision = decision;
+    }
+
+    private Task SaveReview(string reason) => _reviewEntry is null
+        ? Task.CompletedTask
+        : ReviewAsync(_reviewEntry, _decision, reason);
+
+    private async Task ReviewAsync(OvertimeEntry entry, OvertimeEntryStatus decision, string reason)
+    {
+        if (IsBusy) return;
+        await IsBusyChanged.InvokeAsync(true);
+        try
+        {
+            var result = await Overtime.ReviewAsync(entry.Id, entry.Version, decision, reason);
+            if (!result.IsSuccess)
+            {
+                ToastService.ShowError(result.Error.Message, 6000);
+                return;
+            }
+            _reviewEntry = null;
+            ToastService.ShowSuccess(decision == OvertimeEntryStatus.Approved ? "Kayıt onaylandı." : "Karar kaydedildi.");
+            await OnReviewed.InvokeAsync();
+        }
+        finally { await IsBusyChanged.InvokeAsync(false); }
+    }
+
+    private async Task ShowHistory(OvertimeEntry entry)
+    {
+        if (IsBusy) return;
+        await IsBusyChanged.InvokeAsync(true);
+        try
+        {
+            var result = await Overtime.GetEntryHistoryAsync(entry.Id);
+            if (result.IsSuccess)
+            {
+                _historyEntry = entry;
+                _history = result.Value;
+            }
+            else ToastService.ShowError(result.Error.Message, 6000);
+        }
+        finally { await IsBusyChanged.InvokeAsync(false); }
+    }
+}

@@ -106,7 +106,7 @@ window.taskApprovalReport = {
 
 window.isMobileViewport = () => window.innerWidth < 768;
 
-window.openLeaveDecisionDialog = (dialog) => {
+window.openJengaDialog = (dialog) => {
     if (!dialog?.isConnected || dialog.open) return;
     const closeButton = dialog.querySelector(".btn-close");
     dialog.addEventListener("cancel", event => {

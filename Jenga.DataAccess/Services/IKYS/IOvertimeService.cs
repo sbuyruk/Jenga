@@ -7,6 +7,8 @@ public interface IOvertimeService
 {
     Task<Result<bool>> SetExternalInstitutionAsync(int personelId, string institution, CancellationToken cancellationToken = default);
     Task<Result<OvertimeWorkspace>> LoadAsync(string scope, DateTime start, DateTime end, CancellationToken cancellationToken = default);
+    Task<Result<(bool IsManager, List<OvertimeEntry> Entries)>> GetPendingReviewsAsync(CancellationToken cancellationToken = default);
+    Task<Result<int>> CountPendingReviewsAsync(CancellationToken cancellationToken = default);
     Task<Result<OvertimeDelegationAdminData>> GetDelegationsAsync(CancellationToken cancellationToken = default);
     Task<Result<bool>> SetDelegationsAsync(int delegatePersonelId, List<int> targetPersonelIds, List<int> expectedTargetPersonelIds, CancellationToken cancellationToken = default);
     Task<Result<int>> SaveEntryAsync(OvertimeEntryInput input, CancellationToken cancellationToken = default);

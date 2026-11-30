@@ -246,6 +246,25 @@ public class GorevOnayService : IGorevOnayService
         => await _authorization.HasPermissionAsync(ModuleName.IKYS, Operation.View, cancellationToken) &&
            (!authorizedIkysView || await _authorization.HasPermissionAsync(ModuleName.IKYS, Operation.Manage, cancellationToken));
 
+    public async Task<Result<int>> CountPendingManagerApprovalsAsync(int managerPersonelId, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            if (!await CanReviewAsync(true, cancellationToken))
+                return Result.Success(0);
+            await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+            var managedIds = CreateManagedPersonelIdsQuery(db, managerPersonelId);
+            var count = await CreatePendingApprovalQuery(db).CountAsync(x =>
+                managedIds.Contains(x.PersonelId) && x.AmirOnayi == (int)ApprovalStatus.PendingApproval, cancellationToken);
+            return Result.Success(count);
+        }
+        catch (Exception ex)
+        {
+            _logService.LogException(ex, $"{Source}.CountPendingManagerApprovalsAsync");
+            return Result.Failure<int>(Error.Unexpected("Bekleyen görev sayısı alınamadı.", ex));
+        }
+    }
+
     public async Task<Result<PendingApprovalsOverview>> GetPendingApprovalsAsync(
         int? currentPersonelId, bool authorizedIkysView, CancellationToken cancellationToken = default)
     {
