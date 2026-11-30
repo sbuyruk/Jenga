@@ -5,7 +5,7 @@
     <tbody>
     @foreach (var delivery in Deliveries.Where(x => x.PeriodId == Period.Id))
     {
-        <tr><td>@delivery.UnitName @if (!delivery.ManagerId.HasValue) { <span class="text-danger small">Amir tanımsız</span> }</td><td>@delivery.Status.Label()</td><td>@delivery.ReceivedAt?.ToString("dd.MM.yyyy HH:mm")</td>
+        <tr><td>@delivery.UnitName @if (!delivery.ManagerId.HasValue) { <span class="text-danger small">Yönetici tanımsız</span> }</td><td>@delivery.Status.Label()</td><td>@delivery.ReceivedAt?.ToString("dd.MM.yyyy HH:mm")</td>
             <td><div class="d-flex flex-wrap gap-1">
                 @if (delivery.Status == OvertimeDeliveryStatus.Requested && delivery.ApprovedEntryCount == 0)
                 { <span class="text-muted small">@(delivery.EntryCount == 0 ? "Mesai kaydı yok" : "Onaylı mesai kaydı yok")</span> }

@@ -182,6 +182,8 @@ namespace Jenga.Models.TBYS.Kontrol
             {
                 AlaniSonrasinaEkle(tanim, "bina_isitma", EnerjiKimlikBelgesi(0));
             }
+            if (tanim.Bolumler.FirstOrDefault(b => b.Kod == "bina") is { } bina)
+                BinaSorulariniEkle(bina);
             SecimAlaniniGuncelle(tanim, "bina_dis_cephe", DisCepheSistemleriBasligi, BinaDisCepheSecenekleri, cevaplar);
             SecimAlaniniGuncelle(tanim, "bbo_cephe", DisCepheSayisiBasligi, DisCepheSayisiSecenekleri, cevaplar);
             AlaniSonrasinaEkle(tanim, "t_yevmiye", ZeminTipi(0));
@@ -344,6 +346,7 @@ namespace Jenga.Models.TBYS.Kontrol
             Secim(b7, "bina_isitma", "Isıtma Sistemi", false, IsitmaSecenekleri);
             b7.Alanlar.Add(EnerjiKimlikBelgesi(b7.Alanlar.Count + 1));
             Alan(b7, "bina_aciklama", "Bina Açıklaması", KontrolAlanTipi.UzunMetin);
+            BinaSorulariniEkle(b7);
 
             // 8. Bağımsız bölüm özellikleri
             var b8 = Bolum("bb_ozellik", "Bağımsız Bölüm Özellikleri");
@@ -529,6 +532,29 @@ namespace Jenga.Models.TBYS.Kontrol
             Secenekler = new[] { "1", "2", "3", "4" }
                 .Select((s, i) => new KontrolSecenekTanimi { Kod = s, Etiket = s, Sira = i + 1 }).ToList()
         };
+
+        private static void BinaSorulariniEkle(KontrolBolumTanimi bina)
+        {
+            var aciklama = bina.Alanlar.FirstOrDefault(a => a.Kod == "bina_aciklama");
+            if (aciklama is null) return;
+
+            (string Kod, string Baslik)[] sorular =
+            [
+                ("bina_cadde_uzerinde", "Cadde Üzerinde mi?"),
+                ("bina_kose_parsel", "Köşe Parsel mi?"),
+                ("bina_elektrik", "Elektrik var mı?"),
+                ("bina_su", "Su var mı?")
+            ];
+            var sira = aciklama.Sira;
+            var yeniAlanlar = sorular.Where(s => !bina.Alanlar.Any(a => a.Kod == s.Kod))
+                .Select((s, i) => new KontrolAlanTanimi
+                {
+                    Kod = s.Kod, Baslik = s.Baslik, Tip = KontrolAlanTipi.EvetHayir, Sira = sira + i
+                }).ToList();
+            if (yeniAlanlar.Count == 0) return;
+            foreach (var alan in bina.Alanlar.Where(a => a.Sira >= sira)) alan.Sira += yeniAlanlar.Count;
+            bina.Alanlar.InsertRange(bina.Alanlar.IndexOf(aciklama), yeniAlanlar);
+        }
 
         private static KontrolAlanTanimi EnerjiKimlikBelgesi(int sira) => new()
         {

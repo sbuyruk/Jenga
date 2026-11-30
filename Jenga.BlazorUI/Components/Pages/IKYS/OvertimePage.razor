@@ -33,7 +33,7 @@
                 }
                 @if (_workspace.IsManager)
                 {
-                    <button class="nav-link @(_scope == "team" ? "active" : "")" disabled="@_busy" @onclick='() => ChangeScope("team")'>Amir İşlemleri</button>
+                    <button class="nav-link @(_scope == "team" ? "active" : "")" disabled="@_busy" @onclick='() => ChangeScope("team")'>Yönetici İşlemleri</button>
                 }
             </div>
         }
@@ -215,8 +215,8 @@
             _start = _edit.WorkDate < _start ? _edit.WorkDate : _start;
             _end = (_edit.EndWorkDate ?? _edit.WorkDate) > _end ? (_edit.EndWorkDate ?? _edit.WorkDate) : _end;
             ToastService.ShowSuccess(savedCount > 1
-                ? submit ? $"{savedCount} personelin mesai kaydı amir onayına gönderildi." : $"{savedCount} personelin mesai kaydı taslak olarak kaydedildi."
-                : submit ? "Kayıt amire gönderildi." : "Taslak kaydedildi.");
+                ? submit ? $"{savedCount} personelin mesai kaydı yönetici onayına gönderildi." : $"{savedCount} personelin mesai kaydı taslak olarak kaydedildi."
+                : submit ? "Kayıt yöneticiye gönderildi." : "Taslak kaydedildi.");
             await LoadAsync();
         }
         finally { _busy = false; }

@@ -36,12 +36,12 @@ SELECT TOP (1) @UserMenuId = Id FROM dbo.Auth_MenuItem_Table WHERE Url = N'/ikys
 IF @UserMenuId IS NULL
 BEGIN
     INSERT dbo.Auth_MenuItem_Table(Title, ParentId, Url, DisplayOrder, IsVisible, Aciklama)
-    VALUES(N'Mesailerim', @UserParentId, N'/ikys/overtime', 50, 1, N'Mesai girişi, takip ve amir işlemleri');
+    VALUES(N'Mesailerim', @UserParentId, N'/ikys/overtime', 50, 1, N'Mesai girişi, takip ve yönetici işlemleri');
     SET @UserMenuId = SCOPE_IDENTITY();
 END
 ELSE
     UPDATE dbo.Auth_MenuItem_Table SET Title = N'Mesailerim', ParentId = @UserParentId,
-        Aciklama = N'Mesai girişi, takip ve amir işlemleri' WHERE Id = @UserMenuId;
+        Aciklama = N'Mesai girişi, takip ve yönetici işlemleri' WHERE Id = @UserMenuId;
 SELECT TOP (1) @HrMenuId = Id FROM dbo.Auth_MenuItem_Table WHERE Url = N'/ikys/overtime/hr' ORDER BY Id;
 IF @HrMenuId IS NULL
 BEGIN

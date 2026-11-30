@@ -13,6 +13,8 @@ namespace Jenga.DataAccess.Services.IKYS;
 public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> factory,
     IServiceAuthorizationContext authorization, ILogService log) : IOvertimeService
 {
+    private const string SentToManagerAction = "Yöneticiye gönderildi";
+
     private sealed record Actor(int Id, string UserName, string FullName, bool IsHr, List<int> ManagedUnits, List<int> EscalatedUnits);
     private sealed class RuleException(Error error) : Exception(error.Message)
     {
@@ -357,9 +359,9 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
                 ? "Bu tarihte imza çizelgesine alınmış bir mesai kaydınız var. Değişiklik için İK ile görüşün."
                 : existing.Status switch
                 {
-                    OvertimeEntryStatus.Approved => "Bu tarihte onaylı bir mesai kaydınız var. Ek çalışma girmek için amirinizden mevcut kaydı düzeltmeye göndermesini isteyin.",
-                    OvertimeEntryStatus.Pending => "Bu tarihte amir onayında bir kaydınız var. Mesailerim listesinden Geri Çek işlemini yapıp Düzenle ile ek saat aralığını girin.",
-                    OvertimeEntryStatus.Rejected => "Bu tarihte reddedilmiş bir mesai kaydınız var. Yeniden giriş için amirinizle görüşün.",
+                    OvertimeEntryStatus.Approved => "Bu tarihte onaylı bir mesai kaydınız var. Ek çalışma girmek için yöneticinizden mevcut kaydı düzeltmeye göndermesini isteyin.",
+                    OvertimeEntryStatus.Pending => "Bu tarihte yönetici onayında bir kaydınız var. Mesailerim listesinden Geri Çek işlemini yapıp Düzenle ile ek saat aralığını girin.",
+                    OvertimeEntryStatus.Rejected => "Bu tarihte reddedilmiş bir mesai kaydınız var. Yeniden giriş için yöneticinizle görüşün.",
                     _ => "Bu tarihte bir mesai kaydınız var. Mesailerim listesindeki Düzenle düğmesiyle aynı güne ek saat aralığı ekleyin."
                 };
             Require(false, message);
@@ -388,7 +390,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
         if (isNew) db.OvertimeEntries.Add(entry);
         else db.Entry(entry).Property(x => x.Reason).IsModified = true;
         await db.SaveChangesAsync(cancellationToken);
-        Audit(db, input.Submit ? "Amire gönderildi" : "Taslak kaydedildi", JsonSerializer.Serialize(new { Before = before, After = EntrySnapshot(entry) }), entry.Id);
+        Audit(db, input.Submit ? SentToManagerAction : "Taslak kaydedildi", JsonSerializer.Serialize(new { Before = before, After = EntrySnapshot(entry) }), entry.Id);
         return entry.Id;
     }
 
@@ -419,7 +421,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             Require(decision is OvertimeEntryStatus.Approved or OvertimeEntryStatus.Rejected or OvertimeEntryStatus.Correction, "Geçersiz karar.");
             Require(reason.Length <= 2000 && (decision == OvertimeEntryStatus.Approved || !string.IsNullOrWhiteSpace(reason)), "Ret veya düzeltme gerekçesi zorunludur (en fazla 2000 karakter).");
             var entry = await Reviewable(db, actor).SingleOrDefaultAsync(x => x.Id == entryId, cancellationToken);
-            Require(entry is not null && entry.PersonelId != actor.Id, "Bu kayda amir olarak işlem yapamazsınız; kendi kaydınızı onaylayamazsınız.");
+            Require(entry is not null && entry.PersonelId != actor.Id, "Bu kayda yönetici olarak işlem yapamazsınız; kendi kaydınızı onaylayamazsınız.");
             CheckVersion(entry!.Version, version);
             Require(entry.PeriodId is null && (entry.Status == OvertimeEntryStatus.Pending ||
                 (entry.Status == OvertimeEntryStatus.Approved && decision == OvertimeEntryStatus.Correction)),
@@ -436,7 +438,11 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
         {
             Require(await db.OvertimeEntries.AnyAsync(x => x.Id == entryId &&
                 (actor.IsHr || x.PersonelId == actor.Id || DelegatedPersonIds(db, actor).Contains(x.PersonelId) || Reviewable(db, actor).Select(e => e.Id).Contains(x.Id)), cancellationToken), "Kayıt bulunamadı veya erişim yetkiniz yok.");
-            return await db.OvertimeEvents.AsNoTracking().Where(x => x.EntryId == entryId).OrderBy(x => x.Id).ToListAsync(cancellationToken);
+            var history = await db.OvertimeEvents.AsNoTracking().Where(x => x.EntryId == entryId)
+                .OrderBy(x => x.Id).ToListAsync(cancellationToken);
+            foreach (var item in history.Where(x => x.Action == "Amire gönderildi"))
+                item.Action = SentToManagerAction;
+            return history;
         }, cancellationToken);
 
     public Task<Result<int>> CreatePeriodAsync(string name, DateTime start, DateTime end, DateTime dueDate, CancellationToken cancellationToken = default)
@@ -804,7 +810,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             {
                 signatures.ManagerName = manager.Name.Trim();
                 signatures.ManagerDuty = !string.IsNullOrWhiteSpace(manager.Duty) ? manager.Duty
-                    : !string.IsNullOrWhiteSpace(manager.Title) ? manager.Title : "Birim Amiri";
+                    : !string.IsNullOrWhiteSpace(manager.Title) ? manager.Title : "Birim Yöneticisi";
             }
             var visited = new HashSet<int> { unitId };
             var parentId = unit.ParentId;

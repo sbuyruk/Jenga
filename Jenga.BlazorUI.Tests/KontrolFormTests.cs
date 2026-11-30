@@ -508,6 +508,31 @@ public class KontrolFormTests
         Assert.Matches("<select[^>]*id=\"f_bina_enerji_kimlik_x\"", html);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BinaSorulari_AciklamadanOnceTekSatirdaYerAlir(bool eskiRapor)
+    {
+        var tanim = KontrolRaporu.Olustur();
+        var basliklar = new[] { "Cadde Üzerinde mi?", "Köşe Parsel mi?", "Elektrik var mı?", "Su var mı?" };
+        if (eskiRapor)
+        {
+            tanim.Bolumler.Single(b => b.Kod == "bina").Alanlar.RemoveAll(a => basliklar.Contains(a.Baslik));
+            var snapshot = JsonSerializer.Serialize(new Dictionary<string, string?> { [KontrolRaporu.EskiAlanlarAnahtari] = tanim.ToJson() });
+            tanim = KontrolRaporu.TanimAl(snapshot);
+        }
+
+        var alanlar = tanim.Bolumler.Single(b => b.Kod == "bina").Alanlar.OrderBy(a => a.Sira).ToList();
+        var sorular = alanlar.GetRange(alanlar.FindIndex(a => a.Kod == "bina_aciklama") - 4, 4);
+        Assert.Equal(basliklar, sorular.Select(a => a.Baslik));
+        Assert.All(sorular, alan =>
+        {
+            Assert.Equal(KontrolAlanTipi.EvetHayir, alan.Tip);
+            Assert.False(alan.Zorunlu);
+            Assert.Contains("kontrol-bina-evethayir", KontrolFormAdimlari.AlanGenisligi(alan));
+        });
+    }
+
     [Fact]
     public void EnerjiKimlikBelgesi_EskiRaporaTekKezEklenir_DigerCevaplarKorunur()
     {

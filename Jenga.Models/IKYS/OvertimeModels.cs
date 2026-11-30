@@ -179,8 +179,8 @@ public sealed class OvertimeReport
 
 public sealed class OvertimeUnitSignatures
 {
-    public string ManagerName { get; set; } = "Birim amiri tanımlanmamış";
-    public string ManagerDuty { get; set; } = "Birim Amiri";
+    public string ManagerName { get; set; } = "Birim yöneticisi tanımlanmamış";
+    public string ManagerDuty { get; set; } = "Birim Yöneticisi";
     public string? DeputyGeneralManagerName { get; set; }
 }
 
@@ -216,7 +216,7 @@ public static class OvertimeDisplay
     public static string Duration(int minutes) => $"{minutes / 60}:{minutes % 60:00}";
     public static string Label(this OvertimeEntryStatus status) => status switch
     {
-        OvertimeEntryStatus.Draft => "Taslak", OvertimeEntryStatus.Pending => "Amir onayında",
+        OvertimeEntryStatus.Draft => "Taslak", OvertimeEntryStatus.Pending => "Yönetici onayında",
         OvertimeEntryStatus.Approved => "Onaylandı", OvertimeEntryStatus.Rejected => "Reddedildi",
         _ => "Düzeltme bekliyor"
     };

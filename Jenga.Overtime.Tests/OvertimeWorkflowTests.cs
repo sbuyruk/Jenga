@@ -466,6 +466,13 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         IOvertimeService worker = Service("worker"), manager = Service("manager");
         Success(await worker.SaveEntryAsync(Input()));
         var entry = await Entry();
+        await using (var db = database.CreateDbContext())
+        {
+            var submitted = await db.OvertimeEvents.SingleAsync(x => x.EntryId == entry.Id);
+            Assert.Equal("Yöneticiye gönderildi", submitted.Action);
+            submitted.Action = "Amire gönderildi";
+            await db.SaveChangesAsync();
+        }
         Assert.False((await manager.ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Correction, " ")).IsSuccess);
         Success(await manager.ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Correction, "Saatleri kontrol edin"));
         Assert.False((await manager.ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, "")).IsSuccess);
@@ -474,6 +481,8 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Success(await worker.SaveEntryAsync(input));
         var history = Success(await worker.GetEntryHistoryAsync(entry.Id));
         Assert.Equal(3, history.Count);
+        Assert.Equal("Yöneticiye gönderildi", history[0].Action);
+        Assert.Equal("Yöneticiye gönderildi", history[2].Action);
         using var snapshot = System.Text.Json.JsonDocument.Parse(history[0].Details);
         Assert.Equal("Havalimanı görevi", snapshot.RootElement.GetProperty("After").GetProperty("Reason").GetString());
         Assert.Contains("Saatleri kontrol edin", history[1].Details);

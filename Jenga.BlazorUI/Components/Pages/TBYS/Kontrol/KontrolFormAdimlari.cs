@@ -81,7 +81,8 @@ public static class KontrolFormAdimlari
         _ when alan.Kod == "konum_koordinat" => "kontrol-alan-normal kontrol-konum-koordinat",
         _ when alan.Kod is "bina_insa_yili" or "bina_kat_sayisi" => "kontrol-alan-mini kontrol-bina-sayi",
         _ when alan.Kod is "bina_yapi_tarzi" or "bina_dis_cephe" or "bina_isitma" or "bina_enerji_kimlik" => "kontrol-alan-normal kontrol-bina-secim",
-        _ when alan.Kod is "bina_asansor" or "bina_otopark" => "kontrol-alan-kisa kontrol-bina-evethayir",
+        _ when alan.Kod is "bina_asansor" or "bina_otopark" or "bina_cadde_uzerinde" or "bina_kose_parsel"
+            or "bina_elektrik" or "bina_su" => "kontrol-alan-kisa kontrol-bina-evethayir",
         _ when alan.Kod is "bbo_oda" or "bbo_salon" => "kontrol-alan-mini kontrol-bb-sayi",
         _ when alan.Kod == "bbo_mutfak" => "kontrol-alan-normal kontrol-bb-mutfak",
         _ when alan.Kod == "bbo_banyo" => "kontrol-alan-mini kontrol-bb-dar",
