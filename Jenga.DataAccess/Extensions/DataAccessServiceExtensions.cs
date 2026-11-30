@@ -63,7 +63,7 @@ namespace Jenga.DataAccess.Extensions
             services.AddSingleton<IDbContextScopeFactory, DbContextScopeFactory>();
 
             // Dosyaya log yazan gerçek implementasyon.
-            services.AddSingleton<ILogWriter, FileLogWriter>();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<ILogWriter, FileLogWriter>());
             services.AddSingleton<ILogService, LogService>();
 
             // Yukarıdaki iki sat ır bir sebeple atlanırsa (ör. test/standalone senaryo)
@@ -72,6 +72,7 @@ namespace Jenga.DataAccess.Extensions
 
             // E-posta servisi
             services.AddScoped<IEmailService, SmtpEmailService>();
+            services.AddScoped<ISmtpEmailSender, SmtpEmailService>();
 
             return services;
         }

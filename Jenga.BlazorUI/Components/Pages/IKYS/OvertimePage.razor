@@ -179,6 +179,7 @@
     private void EditEntry(OvertimeEntry entry)
     {
         _edit = new() { Id = entry.Id, PersonelId = entry.PersonelId, Version = entry.Version.ToArray(), WorkDate = entry.WorkDate, Reason = entry.Reason,
+            NotifyByEmail = entry.NotifyByEmail,
             Intervals = entry.Intervals.Select(x => new OvertimeTimeInput { Start = TimeOnly.FromTimeSpan(TimeSpan.FromMinutes(x.StartMinute)), End = TimeOnly.FromTimeSpan(TimeSpan.FromMinutes(x.EndMinute % 1440)), EndsNextDay = x.EndMinute >= 1440 }).ToList() };
         _editing = true;
     }

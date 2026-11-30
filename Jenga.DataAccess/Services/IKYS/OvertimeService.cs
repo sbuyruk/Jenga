@@ -1,4 +1,5 @@
 using System.Data;
+using System.Net;
 using System.Text.Json;
 using Jenga.DataAccess.Data;
 using Jenga.DataAccess.Services.Common;
@@ -11,13 +12,14 @@ using Microsoft.EntityFrameworkCore;
 namespace Jenga.DataAccess.Services.IKYS;
 
 public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> factory,
-    IServiceAuthorizationContext authorization, ILogService log) : IOvertimeService
+    IServiceAuthorizationContext authorization, ILogService log, ISmtpEmailSender email) : IOvertimeService
 {
     private const string SentToManagerAction = "Yöneticiye gönderildi";
 
     private sealed record Actor(int Id, string UserName, string FullName, bool IsHr, List<int> ManagedUnits, List<int> EscalatedUnits)
     {
         public bool IsManager => ManagedUnits.Count > 0 || EscalatedUnits.Count > 0;
+        public List<OvertimeEntry> EntriesToNotify { get; } = [];
     }
     private sealed class RuleException(Error error) : Exception(error.Message)
     {
@@ -58,6 +60,8 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             {
                 await db.SaveChangesAsync(ct);
                 await transaction!.CommitAsync(ct);
+                foreach (var entry in actor.EntriesToNotify)
+                    await SendNotificationAsync(db, entry, organization);
             }
             return Result.Success(value);
         }
@@ -69,6 +73,65 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             log.LogException(ex, nameof(OvertimeService));
             return Result.Failure<T>(Error.Unexpected("Fazla mesai işlemi tamamlanamadı. Kurulumun yapıldığını kontrol edin; ekranı yenileyip tekrar deneyin.", ex));
         }
+    }
+
+    private async Task SendNotificationAsync(ApplicationDbContext db, OvertimeEntry entry, List<BirimTanim> organization)
+    {
+        try
+        {
+            int? recipientId = entry.PersonelId;
+            string subject;
+            string body;
+            if (entry.Status == OvertimeEntryStatus.Pending)
+            {
+                var unit = organization.SingleOrDefault(x => x.Id == entry.UnitId);
+                recipientId = unit is not null && unit.AmirId == entry.PersonelId
+                    ? SuperiorManager(unit, organization) : unit?.AmirId;
+                subject = "Fazla mesai kaydı onayınızı bekliyor";
+                body = $"<p>{WebUtility.HtmlEncode(entry.FullName)} için girilen {entry.WorkDate:dd.MM.yyyy} tarihli fazla mesai kaydı onayınızı bekliyor.</p>" +
+                    "<p>Kaydı Mesailerim ekranındaki Yönetici İşlemleri sekmesinde inceleyebilirsiniz.</p>";
+            }
+            else
+            {
+                subject = $"Fazla mesai kaydınız – {entry.Status.Label()}";
+                body = $"<p>{entry.WorkDate:dd.MM.yyyy} tarihli fazla mesai kaydınızın durumu: <strong>{entry.Status.Label()}</strong>.</p>";
+                if (!string.IsNullOrWhiteSpace(entry.ReviewReason))
+                    body += $"<p>Yönetici açıklaması: {WebUtility.HtmlEncode(entry.ReviewReason)}</p>";
+                if (entry.Status == OvertimeEntryStatus.Correction)
+                    body += "<p>Mesailerim ekranında kaydınızı düzenleyip yeniden onaya gönderebilirsiniz.</p>";
+            }
+
+            var contact = await db.IletisimBilgileri_Table.AsNoTracking().Where(x => x.PersonelId == recipientId)
+                .Select(x => new { x.InternetEPosta, x.IntranetEPosta }).FirstOrDefaultAsync();
+            var address = string.IsNullOrWhiteSpace(contact?.InternetEPosta) ? contact?.IntranetEPosta : contact.InternetEPosta;
+            if (string.IsNullOrWhiteSpace(address))
+            {
+                log.LogWarning($"Fazla mesai e-postası için alıcı adresi bulunamadı. Kayıt {entry.Id}, durum {entry.Status.Label()}.");
+                return;
+            }
+
+            var smtpHost = await GetSmtpHostAsync(db);
+            var recipient = address.Trim();
+            if (await email.TrySendViaAsync(smtpHost, [recipient], subject, body))
+                log.LogInfo($"Fazla mesai e-postası SMTP sunucusu tarafından kabul edildi. Kayıt {entry.Id}, alıcı {recipient.ReplaceLineEndings(" ")}, durum {entry.Status.Label()}.");
+            else
+                log.LogWarning($"Fazla mesai e-postası gönderilemedi. Kayıt {entry.Id}, durum {entry.Status.Label()}.");
+        }
+        catch (Exception ex)
+        {
+            log.LogException(ex, nameof(SendNotificationAsync), $"Fazla mesai e-postası gönderilemedi. Kayıt {entry.Id}.");
+        }
+    }
+
+    private static async Task<string> GetSmtpHostAsync(ApplicationDbContext db)
+    {
+        const string key = "SMTP Adresi";
+        var hosts = await db.Database.SqlQuery<string?>($"""
+            SELECT Deger AS Value FROM OrtakParametre_Table
+            WHERE Anahtar = {key} ORDER BY Sira, Deger
+            """).ToListAsync();
+        var host = hosts.FirstOrDefault();
+        return string.IsNullOrWhiteSpace(host) ? "10.150.8.15" : host.Trim();
     }
 
     private static void CheckVersion(byte[] current, byte[] expected)
@@ -291,7 +354,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
                 var personInput = new OvertimeEntryInput
                 {
                     PersonelId = target, WorkDate = input.WorkDate, EndWorkDate = input.EndWorkDate,
-                    Reason = input.Reason, Submit = input.Submit, Intervals = input.Intervals
+                    Reason = input.Reason, Submit = input.Submit, NotifyByEmail = input.NotifyByEmail, Intervals = input.Intervals
                 };
                 try { ids.Add(await SaveEntryCore(db, actor, personInput, cancellationToken)); }
                 catch (RuleException ex) { throw new RuleException(Error.Validation($"{names[target]}: {ex.Message}")); }
@@ -319,7 +382,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
                     PersonelId = input.PersonelId,
                     Id = firstId == 0 ? input.Id : 0,
                     Version = firstId == 0 ? input.Version : [],
-                    WorkDate = start.Date, Reason = input.Reason, Submit = input.Submit,
+                    WorkDate = start.Date, Reason = input.Reason, Submit = input.Submit, NotifyByEmail = input.NotifyByEmail,
                     Intervals = [new OvertimeTimeInput
                     {
                         Start = TimeOnly.FromDateTime(start), End = TimeOnly.FromDateTime(until),
@@ -405,6 +468,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
         entry.KadroHariciKurum = person.Tipi == PersonelTipi.KadroHarici ? institution : null;
         entry.Reason = input.Reason.Trim();
         entry.Status = input.Submit ? OvertimeEntryStatus.Pending : OvertimeEntryStatus.Draft;
+        entry.NotifyByEmail = input.NotifyByEmail;
         entry.ReviewReason = null;
         db.OvertimeIntervals.RemoveRange(entry.Intervals);
         entry.Intervals = intervals.Select(x => new OvertimeInterval { StartMinute = x.StartMinute, EndMinute = x.EndMinute }).ToList();
@@ -412,13 +476,14 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
         else db.Entry(entry).Property(x => x.Reason).IsModified = true;
         await db.SaveChangesAsync(cancellationToken);
         Audit(db, input.Submit ? SentToManagerAction : "Taslak kaydedildi", JsonSerializer.Serialize(new { Before = before, After = EntrySnapshot(entry) }), entry.Id);
+        if (input.Submit && entry.NotifyByEmail) actor.EntriesToNotify.Add(entry);
         return entry.Id;
     }
 
     private static object EntrySnapshot(OvertimeEntry entry) => new
     {
         entry.PersonelId, entry.FullName, entry.PersonnelType, entry.KadroHariciKurum, entry.WorkDate, entry.Reason, entry.Status, entry.UnitId, entry.UnitName, entry.Title, entry.NormalWeeklyMinutes,
-        Intervals = entry.Intervals.Select(x => new { x.StartMinute, x.EndMinute }).ToArray()
+        entry.NotifyByEmail, Intervals = entry.Intervals.Select(x => new { x.StartMinute, x.EndMinute }).ToArray()
     };
 
     public Task<Result<bool>> WithdrawAsync(int entryId, byte[] version, CancellationToken cancellationToken = default)
@@ -451,6 +516,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             entry.Status = decision;
             entry.ReviewReason = reason.Trim();
             Audit(db, decision.Label(), reason.Trim(), entryId);
+            if (entry.NotifyByEmail) actor.EntriesToNotify.Add(entry);
             return true;
         }, cancellationToken);
 

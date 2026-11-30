@@ -7,6 +7,7 @@ using Jenga.Utility.Logging;
 using Jenga.Utility.Results;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Jenga.Overtime.Tests;
@@ -23,7 +24,7 @@ public sealed class OvertimeDatabase : IAsyncLifetime, IDbContextFactory<Applica
             base.OnModelCreating(modelBuilder);
             var keep = new HashSet<Type>
             {
-                typeof(Personel), typeof(IsBilgileri), typeof(BirimTanim), typeof(UnvanTanim), typeof(GorevTanim), typeof(ResmiTatil),
+                typeof(Personel), typeof(IletisimBilgileri), typeof(IsBilgileri), typeof(BirimTanim), typeof(UnvanTanim), typeof(GorevTanim), typeof(ResmiTatil),
                 typeof(OvertimeEntry), typeof(OvertimeInterval), typeof(OvertimePeriod), typeof(OvertimeDelivery),
                 typeof(OvertimeSchedule), typeof(OvertimePersonResult), typeof(OvertimeEvent), typeof(OvertimeDelegation)
             };
@@ -54,6 +55,7 @@ public sealed class OvertimeDatabase : IAsyncLifetime, IDbContextFactory<Applica
         await db.Database.EnsureCreatedAsync();
         // Legacy SQL Server data permits a null title name despite the model's Required annotation.
         await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE OrtakParametre_Table (Anahtar TEXT, Deger TEXT, Sira INTEGER);
             PRAGMA foreign_keys = OFF;
             DROP TABLE UnvanTanim_Table;
             CREATE TABLE UnvanTanim_Table (
@@ -83,7 +85,25 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         public Task<bool> HasPermissionAsync(ModuleName module, Operation operation, CancellationToken cancellationToken = default)
             => Task.FromResult(hr && module == ModuleName.IKYS && operation == Operation.Manage);
     }
-    private IOvertimeService Service(string user, bool hr = false) => new OvertimeService(database, new TestAuthorization(user, hr), new NullLogService());
+    private sealed class RecordingEmail : ISmtpEmailSender
+    {
+        public List<(string Host, string To, string Subject, string Body)> Messages { get; } = [];
+        public bool FailDelivery { get; set; }
+        public Task<bool> TrySendViaAsync(string smtpHost, IEnumerable<string> recipients, string subject, string htmlBody,
+            CancellationToken cancellationToken = default)
+        {
+            Messages.Add((smtpHost, Assert.Single(recipients), subject, htmlBody));
+            return Task.FromResult(!FailDelivery);
+        }
+    }
+    private readonly RecordingEmail _email = new();
+    private sealed class RecordingLogWriter : ILogWriter
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public void Write(LogLevel level, string message) => Entries.Add((level, message));
+    }
+    private readonly RecordingLogWriter _log = new();
+    private IOvertimeService Service(string user, bool hr = false) => new OvertimeService(database, new TestAuthorization(user, hr), new LogService([_log]), _email);
     private static T Success<T>(Result<T> result) { Assert.True(result.IsSuccess, $"{result.Error.Message} {result.Error.Exception}"); return result.Value; }
     private static OvertimeEntryInput Input(DateTime? date = null) => new()
     {
@@ -101,6 +121,8 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
             DELETE FROM OvertimeResult_Table; DELETE FROM OvertimeEntry_Table; DELETE FROM OvertimeDelivery_Table;
             DELETE FROM OvertimePeriod_Table; DELETE FROM OvertimeSchedule_Table;
             DELETE FROM ResmiTatil_Table;
+            DELETE FROM OrtakParametre_Table;
+            DELETE FROM IletisimBilgileri_Table;
             DELETE FROM IsBilgileri_Table; DELETE FROM GorevTanim_Table; DELETE FROM Personel_Table; DELETE FROM BirimTanim_Table; DELETE FROM UnvanTanim_Table;
             """);
         var people = new[] { "worker", "manager", "other", "hr" }.Select((x, i) => new Personel { Adi = x, Soyadi = "Test", SicilNo = i + 1, KullaniciAdi = x, Tipi = PersonelTipi.Kadrolu }).ToList();
@@ -112,6 +134,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         db.BirimTanim_Table.Add(unit);
         await db.SaveChangesAsync();
         db.IsBilgileri_Table.AddRange(people.Select(person => new IsBilgileri { PersonelId = person.Id, BirimId = unit.Id, UnvanId = title.Id, CalismaDurumu = CalismaDurumu.Calisiyor }));
+        db.IletisimBilgileri_Table.AddRange(people.Select(person => new IletisimBilgileri { PersonelId = person.Id, InternetEPosta = $"{person.KullaniciAdi}@example.org" }));
         db.OvertimeSchedules.Add(new() { TitleId = title.Id, WeeklyHours = normal });
         await db.SaveChangesAsync();
         return (people[0].Id, unit.Id, title.Id);
@@ -119,6 +142,146 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
 
     private async Task<OvertimeEntry> Entry(string user = "worker")
         => Assert.Single(Success(await Service(user).LoadAsync("mine", Monday, Monday.AddDays(13))).Entries);
+
+    [Theory]
+    [InlineData(" relay.example.org ", "relay.example.org")]
+    [InlineData("", "10.150.8.15")]
+    [InlineData("  ", "10.150.8.15")]
+    [InlineData(null, "10.150.8.15")]
+    public async Task NotificationsUseTheCurrentSharedSmtpParameter(string? value, string expectedHost)
+    {
+        await Reset();
+        await using var db = database.CreateDbContext();
+        await db.Database.ExecuteSqlRawAsync("INSERT INTO OrtakParametre_Table VALUES ('Diğer', 'other.example.org', 0)");
+        Success(await Service("worker").SaveEntryAsync(Input()));
+        Assert.Equal("10.150.8.15", Assert.Single(_email.Messages).Host);
+
+        await db.Database.ExecuteSqlRawAsync("INSERT INTO OrtakParametre_Table VALUES ('SMTP Adresi', 'later.example.org', 2)");
+        await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO OrtakParametre_Table VALUES ('SMTP Adresi', {value}, 1)");
+        var entry = await Entry();
+        Success(await Service("manager").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
+        Assert.Equal(2, _email.Messages.Count);
+        Assert.Equal(expectedHost, _email.Messages[1].Host);
+    }
+
+    [Fact]
+    public async Task AcceptedNotificationsLogEntryAndRecipientForSubmissionAndReview()
+    {
+        await Reset();
+        var id = Success(await Service("worker").SaveEntryAsync(Input()));
+        var entry = await Entry();
+        Success(await Service("manager").ReviewAsync(id, entry.Version, OvertimeEntryStatus.Approved, ""));
+
+        var accepted = _log.Entries.Where(x => x.Level == LogLevel.Information &&
+            x.Message.Contains("SMTP sunucusu tarafından kabul edildi")).ToList();
+        Assert.Collection(accepted,
+            x => Assert.Contains($"Kayıt {id}, alıcı manager@example.org", x.Message),
+            x => Assert.Contains($"Kayıt {id}, alıcı worker@example.org", x.Message));
+    }
+
+    [Theory]
+    [InlineData(OvertimeEntryStatus.Approved)]
+    [InlineData(OvertimeEntryStatus.Rejected)]
+    public async Task SubmissionResubmissionAndReviewNotifyTheApproverOrEntryOwner(OvertimeEntryStatus finalDecision)
+    {
+        var seed = await Reset();
+        Success(await Service("hr", true).SetDelegationsAsync(await PersonId("other"), [seed.Worker], []));
+        var submitter = Service("other");
+        var manager = Service("manager");
+        var input = Input();
+        input.PersonelId = seed.Worker;
+        input.Submit = false;
+        input.Id = Success(await submitter.SaveEntryAsync(input));
+        Assert.Empty(_email.Messages);
+
+        input.Submit = true;
+        input.Version = (await Entry()).Version;
+        Success(await submitter.SaveEntryAsync(input));
+        var pending = await Entry();
+        Success(await manager.ReviewAsync(pending.Id, pending.Version, OvertimeEntryStatus.Correction, "Saati <kontrol> edin"));
+        Assert.False((await manager.ReviewAsync(pending.Id, pending.Version, finalDecision, "Tekrar")).IsSuccess);
+        input.Version = (await Entry()).Version;
+        Success(await submitter.SaveEntryAsync(input));
+        Success(await manager.ReviewAsync(input.Id, (await Entry()).Version, finalDecision, "Son karar"));
+
+        Assert.Equal(new[] { "manager@example.org", "worker@example.org", "manager@example.org", "worker@example.org" },
+            _email.Messages.Select(x => x.To));
+        Assert.Contains("worker Test", _email.Messages[0].Body);
+        Assert.Contains("Saati &lt;kontrol&gt; edin", _email.Messages[1].Body);
+        Assert.Contains(finalDecision.Label(), _email.Messages[3].Subject);
+    }
+
+    [Theory]
+    [InlineData(OvertimeEntryStatus.Approved)]
+    [InlineData(OvertimeEntryStatus.Rejected)]
+    [InlineData(OvertimeEntryStatus.Correction)]
+    public async Task OptOutSuppressesSubmissionAndDecisionEmails(OvertimeEntryStatus decision)
+    {
+        await Reset();
+        var worker = Service("worker");
+        var input = Input();
+        input.NotifyByEmail = false;
+        input.Submit = false;
+        input.Id = Success(await worker.SaveEntryAsync(input));
+        var draft = await Entry();
+        Assert.False(draft.NotifyByEmail);
+
+        input.Submit = true;
+        input.Version = draft.Version;
+        Success(await worker.SaveEntryAsync(input));
+        var pending = await Entry();
+        Assert.Equal(OvertimeEntryStatus.Pending, pending.Status);
+        Success(await Service("manager").ReviewAsync(pending.Id, pending.Version, decision, "Yönetici kararı"));
+        var reviewed = await Entry();
+        Assert.Equal(decision, reviewed.Status);
+        Assert.Empty(_email.Messages);
+
+        if (decision == OvertimeEntryStatus.Correction)
+        {
+            input.NotifyByEmail = true;
+            input.Version = reviewed.Version;
+            Success(await worker.SaveEntryAsync(input));
+            Assert.Equal("manager@example.org", Assert.Single(_email.Messages).To);
+        }
+    }
+
+    [Fact]
+    public async Task DelegatedOvernightEntriesKeepNotificationPreferenceForEachPersonAndDay()
+    {
+        var seed = await Reset();
+        var targets = new List<int> { seed.Worker, await PersonId("hr") };
+        Success(await Service("hr", true).SetDelegationsAsync(await PersonId("other"), targets, []));
+        var input = Input();
+        input.NotifyByEmail = false;
+        input.PersonelIds = targets;
+        input.EndWorkDate = input.WorkDate.AddDays(1);
+        input.Intervals = [new() { Start = new(22, 0), End = new(2, 0) }];
+        Success(await Service("other").SaveEntriesAsync(input));
+        await using var db = database.CreateDbContext();
+        var entries = await db.OvertimeEntries.ToListAsync();
+        Assert.Equal(4, entries.Count);
+        Assert.All(entries, entry => Assert.False(entry.NotifyByEmail));
+        Assert.Empty(_email.Messages);
+    }
+
+    [Fact]
+    public async Task MissingManagerAddressAndDeliveryFailurePreserveOvertimeTransitions()
+    {
+        await Reset();
+        var managerId = await PersonId("manager");
+        await using (var db = database.CreateDbContext())
+        {
+            await db.IletisimBilgileri_Table.Where(x => x.PersonelId == managerId).ExecuteDeleteAsync();
+        }
+        Success(await Service("worker").SaveEntryAsync(Input()));
+        Assert.Empty(_email.Messages);
+        var entry = await Entry();
+        _email.FailDelivery = true;
+        Success(await Service("manager").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
+        Assert.Equal("worker@example.org", Assert.Single(_email.Messages).To);
+        Assert.Equal(OvertimeEntryStatus.Approved, (await Entry()).Status);
+        Assert.DoesNotContain(_log.Entries, x => x.Message.Contains("SMTP sunucusu tarafından kabul edildi"));
+    }
 
     [Theory]
     [InlineData(true)]
@@ -338,6 +501,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         var result = await Service("other").SaveEntriesAsync(input);
         Assert.False(result.IsSuccess);
         Assert.Contains("hr Test", result.Error.Message);
+        Assert.Single(_email.Messages);
         await using var db = database.CreateDbContext();
         Assert.Equal(hrId, Assert.Single(await db.OvertimeEntries.ToListAsync()).PersonelId);
         Assert.Single(await db.OvertimeIntervals.ToListAsync());
@@ -613,6 +777,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         var team = Success(await Service("other").LoadAsync("team", Monday, Monday.AddDays(6)));
         Assert.Equal(entry.Id, Assert.Single(team.Entries).Id);
         Success(await Service("other").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
+        Assert.Equal(new[] { "other@example.org", "manager@example.org" }, _email.Messages.Select(x => x.To));
     }
 
     [Fact]

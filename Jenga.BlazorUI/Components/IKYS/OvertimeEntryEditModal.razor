@@ -95,6 +95,12 @@
                             </div>
                             <div class="form-text mt-2">Dinlenme kesintisi yalnızca hafta sonu ve resmî tatillerde uygulanır. Haftalık hesaplama İK değerlendirmesinde yapılır.</div>
                         }
+                        <div class="form-check form-switch mt-3">
+                            <input id="ot-entry-notify" type="checkbox" class="form-check-input" role="switch"
+                                   aria-describedby="ot-entry-notify-help" @bind="Model.NotifyByEmail" />
+                            <label class="form-check-label" for="ot-entry-notify">E-posta bildirimi gönder</label>
+                            <div id="ot-entry-notify-help" class="form-text">Bu seçenek açıksa kayıt onaya gönderildiğinde yöneticiye, yönetici karar verdiğinde ilgili personele e-posta gönderilir.</div>
+                        </div>
                     </fieldset>
                 </div>
                 <div class="modal-footer">

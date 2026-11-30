@@ -19,7 +19,7 @@ namespace Jenga.BlazorUI.Extensions
             // ILogWriter ve ILogService Singleton: FileLogWriter thread-safe (static Lock),
             // LogService yalnızca ILogWriter[] tutar — mutable state yok.
             // Her circuit için yeni instance oluşturmanın maliyeti ve gereksizliği ortadan kalkar.
-            services.AddSingleton<ILogWriter, FileLogWriter>();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<ILogWriter, FileLogWriter>());
             services.AddSingleton<ILogService, LogService>();
             services.AddScoped<IErrorService, ErrorService>();
 

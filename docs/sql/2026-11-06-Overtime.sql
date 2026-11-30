@@ -24,6 +24,7 @@ CREATE TABLE dbo.OvertimePeriod_Table (
 
 IF OBJECT_ID(N'dbo.OvertimeEntry_Table', N'U') IS NULL
 CREATE TABLE dbo.OvertimeEntry_Table (
+    NotifyByEmail bit NOT NULL CONSTRAINT DF_OvertimeEntry_NotifyByEmail DEFAULT (1),
     KadroHariciKurum nvarchar(200) NULL,
     PersonnelType int NULL,
     Id int IDENTITY PRIMARY KEY, PersonelId int NOT NULL, UnitId int NOT NULL, WorkDate date NOT NULL,
@@ -118,6 +119,9 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.Overt
 
 IF COL_LENGTH(N'dbo.OvertimeEntry_Table', N'PersonnelType') IS NULL
     ALTER TABLE dbo.OvertimeEntry_Table ADD PersonnelType int NULL;
+IF COL_LENGTH(N'dbo.OvertimeEntry_Table', N'NotifyByEmail') IS NULL
+    ALTER TABLE dbo.OvertimeEntry_Table ADD NotifyByEmail bit NOT NULL
+        CONSTRAINT DF_OvertimeEntry_NotifyByEmail DEFAULT (1) WITH VALUES;
 IF COL_LENGTH(N'dbo.OvertimeResult_Table', N'PersonnelType') IS NULL
     ALTER TABLE dbo.OvertimeResult_Table ADD PersonnelType int NULL;
 

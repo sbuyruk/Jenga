@@ -8,7 +8,7 @@ namespace Jenga.DataAccess.Services.Common;
 /// Simple SMTP e-mail sender. Configure "Email:SmtpHost", "Email:From" in appsettings.
 /// Falls back to logging when SMTP host is not configured (dev/test scenarios).
 /// </summary>
-public sealed class SmtpEmailService : IEmailService
+public sealed class SmtpEmailService : IEmailService, ISmtpEmailSender
 {
     private readonly IConfiguration _configuration;
     private readonly ILogService _logService;
@@ -25,7 +25,11 @@ public sealed class SmtpEmailService : IEmailService
     public async Task SendAsync(IEnumerable<string> recipients, string subject, string htmlBody, CancellationToken cancellationToken = default)
         => await TrySendAsync(recipients, subject, htmlBody, cancellationToken);
 
-    public async Task<bool> TrySendAsync(IEnumerable<string> recipients, string subject, string htmlBody, CancellationToken cancellationToken = default)
+    public Task<bool> TrySendAsync(IEnumerable<string> recipients, string subject, string htmlBody, CancellationToken cancellationToken = default)
+        => TrySendViaAsync(_configuration["Email:SmtpHost"] ?? "", recipients, subject, htmlBody, cancellationToken);
+
+    public async Task<bool> TrySendViaAsync(string smtpHost, IEnumerable<string> recipients, string subject, string htmlBody,
+        CancellationToken cancellationToken = default)
     {
         var validRecipients = recipients
             .Where(r => !string.IsNullOrWhiteSpace(r))
@@ -33,8 +37,8 @@ public sealed class SmtpEmailService : IEmailService
 
         if (validRecipients.Count == 0) return false;
 
-        var smtpHost = _configuration["Email:SmtpHost"];
-        var from = _configuration["Email:From"] ?? "noreply@jenga.local";
+        var from = _configuration["Email:From"];
+        if (string.IsNullOrWhiteSpace(from)) from = "ikys@tskgv.org.tr";
 
         if (string.IsNullOrWhiteSpace(smtpHost))
         {

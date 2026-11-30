@@ -25,6 +25,7 @@ public sealed class OvertimeEntry : BaseModel
     public int NormalWeeklyMinutes { get; set; }
     [Required, MaxLength(2000)] public string Reason { get; set; } = "";
     public OvertimeEntryStatus Status { get; set; }
+    public bool NotifyByEmail { get; set; } = true;
     [MaxLength(2000)] public string? ReviewReason { get; set; }
     public int? PeriodId { get; set; }
     public List<OvertimeInterval> Intervals { get; set; } = [];
@@ -129,6 +130,7 @@ public sealed class OvertimeEntryInput
     public DateTime? EndWorkDate { get; set; }
     public string Reason { get; set; } = "";
     public bool Submit { get; set; }
+    public bool NotifyByEmail { get; set; } = true;
     public List<OvertimeTimeInput> Intervals { get; set; } = [new()];
 }
 
