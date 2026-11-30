@@ -21,6 +21,8 @@ public interface IGorevOnayService
     Task<Result<PendingApprovalsOverview>> GetPendingApprovalsAsync(
         int? currentPersonelId, bool authorizedIkysView, CancellationToken cancellationToken = default);
 
+    Task<Result<int>> CountPendingManagerApprovalsAsync(int managerPersonelId, CancellationToken cancellationToken = default);
+
     Task<Result<List<TaskApprovalListItem>>> GetTaskApprovalListAsync(
         int? currentPersonelId,
         bool authorizedUnitView,

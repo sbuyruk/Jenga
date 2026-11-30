@@ -15,7 +15,10 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
 {
     private const string SentToManagerAction = "Yöneticiye gönderildi";
 
-    private sealed record Actor(int Id, string UserName, string FullName, bool IsHr, List<int> ManagedUnits, List<int> EscalatedUnits);
+    private sealed record Actor(int Id, string UserName, string FullName, bool IsHr, List<int> ManagedUnits, List<int> EscalatedUnits)
+    {
+        public bool IsManager => ManagedUnits.Count > 0 || EscalatedUnits.Count > 0;
+    }
     private sealed class RuleException(Error error) : Exception(error.Message)
     {
         public Error Error { get; } = error;
@@ -188,6 +191,24 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             return true;
         }, cancellationToken);
 
+    private static IQueryable<OvertimeEntry> PendingReviews(ApplicationDbContext db, Actor actor)
+        => Reviewable(db, actor).Where(x => x.Status == OvertimeEntryStatus.Pending && x.PeriodId == null);
+
+    public Task<Result<int>> CountPendingReviewsAsync(CancellationToken cancellationToken = default)
+        => Run(false, (db, actor) => actor.IsManager
+            ? PendingReviews(db, actor).CountAsync(cancellationToken)
+            : Task.FromResult(0), cancellationToken);
+
+    public Task<Result<(bool IsManager, List<OvertimeEntry> Entries)>> GetPendingReviewsAsync(CancellationToken cancellationToken = default)
+        => Run(false, async (db, actor) =>
+        {
+            List<OvertimeEntry> entries = actor.IsManager
+                ? await PendingReviews(db, actor).AsNoTracking().Include(x => x.Intervals)
+                    .OrderByDescending(x => x.WorkDate).ThenBy(x => x.FullName).ToListAsync(cancellationToken)
+                : [];
+            return (actor.IsManager, entries);
+        }, cancellationToken);
+
     public Task<Result<OvertimeWorkspace>> LoadAsync(string scope, DateTime start, DateTime end, CancellationToken cancellationToken = default)
         => Run(false, async (db, actor) =>
         {
@@ -218,7 +239,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             }
             var result = new OvertimeWorkspace
             {
-                PersonelId = actor.Id, FullName = actor.FullName, IsHr = actor.IsHr, IsManager = actor.ManagedUnits.Count > 0 || actor.EscalatedUnits.Count > 0,
+                PersonelId = actor.Id, FullName = actor.FullName, IsHr = actor.IsHr, IsManager = actor.IsManager,
                 DelegatedPeople = await PersonOptions(db, DelegatedPersonIds(db, actor)).ToListAsync(cancellationToken),
                 Entries = await entries.OrderByDescending(x => x.WorkDate).ThenBy(x => x.FullName).ToListAsync(cancellationToken),
                 Periods = await PeriodHeaders(db).Where(x => x.EndDate >= start.Date && x.StartDate <= end.Date)

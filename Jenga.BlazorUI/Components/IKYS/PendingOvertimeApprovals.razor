@@ -1,0 +1,49 @@
+@using Jenga.DataAccess.Services.IKYS
+@using Jenga.Models.IKYS
+@inject IOvertimeService Overtime
+
+@if (_loading || _error is not null || _isManager)
+{
+    <section class="mt-4">
+        <h4 class="h5">Onay Bekleyen Fazla Mesai İşlemleri</h4>
+        @if (_loading)
+        {
+            <JengaLoading Message="Fazla mesai kayıtları yükleniyor…" />
+        }
+        else if (_error is not null)
+        {
+            <div class="alert alert-danger" role="alert">
+                @_error
+                <button class="btn btn-sm btn-outline-danger" @onclick="LoadAsync">Tekrar Dene</button>
+            </div>
+        }
+        else if (_entries.Count == 0)
+        {
+            <div class="text-center text-muted py-4">Onay bekleyen fazla mesai kaydı bulunamadı.</div>
+        }
+        else
+        {
+            <OvertimeManagerTable Entries="_entries" @bind-IsBusy="_busy" OnReviewed="LoadAsync" />
+        }
+    </section>
+}
+
+@code {
+    private List<OvertimeEntry> _entries = [];
+    private bool _isManager;
+    private bool _loading;
+    private bool _busy;
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        var result = await Overtime.GetPendingReviewsAsync();
+        _loading = false;
+        _error = result.IsSuccess ? null : result.Error.Message;
+        if (result.IsSuccess)
+            (_isManager, _entries) = result.Value;
+    }
+}

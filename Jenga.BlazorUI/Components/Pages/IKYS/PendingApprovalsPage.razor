@@ -53,11 +53,11 @@
 
         @if (_noManagerUnits && _pendingTasks.Count == 0 && _recentApprovedTasks.Count == 0)
         {
-            <div class="alert alert-info">Bekleyen işlem bulunamadı.</div>
+            <div class="alert alert-info">Bekleyen görev bulunamadı.</div>
         }
         @if (!_noManagerUnits)
         {
-            <h4 class="h5 mt-4">Onay İşlemleri</h4>
+            <h4 class="h5 mt-4">Onay Bekleyen Yurt Dışı/Şehir Dışı Görevler</h4>
             @if (_items.Count == 0)
             {
                 <div class="text-center text-muted py-4">
@@ -130,6 +130,10 @@
                     </RowTemplate>
                 </GenericTable>
             }
+        }
+        @if (_managerPersonelId.HasValue)
+        {
+            <PendingOvertimeApprovals />
         }
         @if (_pendingTasks.Count > 0)
         {

@@ -1,0 +1,70 @@
+@using Jenga.BlazorUI.Services.Common
+@using Jenga.DataAccess.Services.IKYS
+@inject ICurrentUserService CurrentUser
+@inject IGorevOnayService Tasks
+@inject IOvertimeService Overtime
+@inject IJSRuntime JS
+
+@if (_visible)
+{
+    <dialog @ref="_dialog" aria-labelledby="pending-approvals-title">
+        <header class="alert-heading">
+            <h2 id="pending-approvals-title" tabindex="-1">Onayınızı bekleyen işlemler</h2>
+            <button type="button" class="btn-close" aria-label="Kapat" @onclick="Dismiss"></button>
+        </header>
+        <dl class="approval-counts">
+            @if (_taskCount > 0)
+            {
+                <div class="count-row">
+                    <dt>Yurt Dışı/Şehir Dışı Görevler</dt>
+                    <dd>@_taskCount</dd>
+                </div>
+            }
+            @if (_overtimeCount > 0)
+            {
+                <div class="count-row">
+                    <dt>Fazla Mesai İşlemleri</dt>
+                    <dd>@_overtimeCount</dd>
+                </div>
+            }
+        </dl>
+        <footer class="alert-actions">
+            <button type="button" class="btn dismiss-button" @onclick="Dismiss">Kapat</button>
+            <a class="btn btn-primary" href="/ikys/pending-approvals" @onclick="Dismiss">Bekleyen İşlemlere Git <span aria-hidden="true">→</span></a>
+        </footer>
+    </dialog>
+}
+
+@code {
+    [Parameter, EditorRequired] public int PersonelId { get; set; }
+
+    private ElementReference _dialog;
+    private int? _taskCount;
+    private int? _overtimeCount;
+    private bool _visible;
+    private bool _openPending;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!await CurrentUser.HasPermissionAsync(ModuleName.IKYS, Operation.View)) return;
+
+        var tasks = await Tasks.CountPendingManagerApprovalsAsync(PersonelId);
+        var overtime = await Overtime.CountPendingReviewsAsync();
+        _taskCount = tasks.IsSuccess ? tasks.Value : null;
+        _overtimeCount = overtime.IsSuccess ? overtime.Value : null;
+        _visible = _taskCount > 0 || _overtimeCount > 0;
+        _openPending = _visible;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_openPending)
+        {
+            _openPending = false;
+            await JS.InvokeVoidAsync("openJengaDialog", _dialog);
+        }
+    }
+
+    private void Dismiss() => _visible = false;
+
+}

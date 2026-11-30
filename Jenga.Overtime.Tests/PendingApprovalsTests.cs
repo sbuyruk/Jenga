@@ -125,6 +125,19 @@ public sealed class PendingApprovalsTests
     }
 
     [Fact]
+    public async Task StartupCountIncludesOnlyTasksTheManagerCanDecide()
+    {
+        await using var data = await TestData.CreateAsync();
+        var service = data.Service();
+        Assert.Equal(1, Success(await service.CountPendingManagerApprovalsAsync(1)));
+        Assert.Equal(0, Success(await service.CountPendingManagerApprovalsAsync(2)));
+        Assert.Equal(0, Success(await data.Service(manage: false).CountPendingManagerApprovalsAsync(1)));
+        Assert.Equal(0, Success(await data.Service(view: false).CountPendingManagerApprovalsAsync(1)));
+        Assert.True((await service.ApproveAsync(20, 1)).IsSuccess);
+        Assert.Equal(0, Success(await service.CountPendingManagerApprovalsAsync(1)));
+    }
+
+    [Fact]
     public async Task IkysViewIncludesOtherUnitsAndPersonnelWithoutJobInformation()
     {
         await using var data = await TestData.CreateAsync();

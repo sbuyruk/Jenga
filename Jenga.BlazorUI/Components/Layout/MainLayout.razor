@@ -75,6 +75,10 @@
         @if (!_isStarting)
         {
             <BrandFooter />
+            @if (_personel is not null)
+            {
+                <PendingApprovalsAlert PersonelId="_personel.Id" />
+            }
         }
     </div>
 </div>
