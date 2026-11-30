@@ -1,6 +1,7 @@
 @page "/ikys/leave-requests"
 @page "/ikys/leave-requests/{Scope}"
 @rendermode InteractiveServer
+@implements IAsyncDisposable
 @using System.Globalization
 @using Jenga.BlazorUI.Components.Common
 @using Jenga.BlazorUI.Services.Common
@@ -436,6 +437,9 @@
     private LeaveListFilter DefaultFilter => PersonnelOffice ? LeaveListFilter.General : LeaveListFilter.All;
     private bool HasFilters => _filter != DefaultFilter || _status.HasValue;
     private List<LeaveTableRow>? _rows;
+    private int _listVersion;
+    private readonly CancellationTokenSource _refreshCancellation = new();
+    private Task _refreshLoop = Task.CompletedTask;
     private GenericTable<LeaveTableRow>? _table;
     private LeaveRequestDetail? _detail;
     private ElementReference _detailHeading;
@@ -460,6 +464,7 @@
         if (firstRender)
         {
             _ready = true;
+            _refreshLoop = RefreshPeriodicallyAsync(_refreshCancellation.Token);
             await InitializeAsync();
             StateHasChanged();
             return;
@@ -473,6 +478,8 @@
 
     private async Task InitializeAsync()
     {
+        _listVersion++;
+        _loading = true;
         var canManage = await CurrentUser.HasPermissionAsync(ModuleName.IKYS, Operation.Manage);
         _canEnterForPersonnel = !PersonnelOffice && canManage;
         _showPersonnelPicker = false;
@@ -538,13 +545,53 @@
         return LoadListAsync();
     }
 
-    private async Task LoadListAsync()
+    private Task LoadListAsync() => ReloadListAsync(background: false, CancellationToken.None);
+
+    private bool CanAutoRefresh => !_loading && !_busy && _detail is null && _rows is not null;
+
+    private async Task RefreshPeriodicallyAsync(CancellationToken token)
     {
-        _loading = true;
-        var result = await Workflow.ListAsync(PersonnelOffice, _filter, _status);
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                if (CanAutoRefresh && await ReloadListAsync(background: true, token))
+                    StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    private async Task<bool> ReloadListAsync(bool background, CancellationToken token)
+    {
+        var version = ++_listVersion;
+        if (!background) _loading = true;
+        var result = await Workflow.ListAsync(PersonnelOffice, _filter, _status, cancellationToken: token);
+        if (version != _listVersion || token.IsCancellationRequested || (background && !CanAutoRefresh))
+            return false;
+
         _loading = false;
-        if (result.IsFailure) { _rows = null; Feedback(result.Error.Message, "alert-danger"); return; }
+        if (result.IsFailure)
+        {
+            if (background && result.Error.Exception is not null) return false;
+            _rows = null;
+            Feedback(result.Error.Message, "alert-danger");
+            return true;
+        }
+        if (background && _rows!.Select(row => row.Request).SequenceEqual(result.Value.Items))
+            return false;
+
         _rows = result.Value.Items.Select(request => new LeaveTableRow(request)).ToList();
+        return true;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _listVersion++;
+        _refreshCancellation.Cancel();
+        await _refreshLoop;
+        _refreshCancellation.Dispose();
     }
 
     private async Task OpenDetailAsync(int id)

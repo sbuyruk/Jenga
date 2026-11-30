@@ -234,6 +234,50 @@ public sealed class LeaveRequestEntryPageTests
         Assert.Equal(success ? null : "Talebin durumu değişti.", pageType.GetField("_decisionError", flags)!.GetValue(page));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BackgroundRefreshUsesCurrentFiltersAndDiscardsSupersededResults(bool office)
+    {
+        await using var page = new LeaveRequestsPage();
+        var pageType = typeof(LeaveRequestsPage);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        pageType.GetProperty(nameof(LeaveRequestsPage.Scope))!.SetValue(page, office ? "manage" : null);
+        pageType.GetField("_status", flags)!.SetValue(page, Status.IslemBekliyor);
+        var row = new LeaveRequestRow(71, "Personel", "İzin", 1, null, null, "2", "Gün", Status.IslemBekliyor);
+        var response = Task.FromResult(Result.Success(new LeaveRequestList([], 0)));
+        var groups = new List<LeaveListFilter>();
+        pageType.GetProperty("Workflow", flags)!.SetValue(page, Stub<ILeaveRequestWorkflow>((method, args) =>
+        {
+            Assert.Equal(nameof(ILeaveRequestWorkflow.ListAsync), method);
+            Assert.Equal(office, args[0]);
+            Assert.Equal(Status.IslemBekliyor, args[2]);
+            groups.Add((LeaveListFilter)args[1]!);
+            return response;
+        }));
+        Task SetGroup(LeaveListFilter filter) =>
+            (Task)pageType.GetMethod("SetGroupAsync", flags)!.Invoke(page, [filter])!;
+        Task<bool> Refresh() =>
+            (Task<bool>)pageType.GetMethod("ReloadListAsync", flags)!.Invoke(page, [true, CancellationToken.None])!;
+
+        await (Task)pageType.GetMethod("LoadListAsync", flags)!.Invoke(page, null)!;
+        await SetGroup(LeaveListFilter.Personal);
+        response = Task.FromResult(Result.Success(new LeaveRequestList([row], 1)));
+        Assert.True(await Refresh());
+        Assert.False(await Refresh());
+
+        var delayed = new TaskCompletionSource<Result<LeaveRequestList>>();
+        response = delayed.Task;
+        var oldRefresh = Refresh();
+        response = Task.FromResult(Result.Success(new LeaveRequestList([], 0)));
+        await SetGroup(LeaveListFilter.General);
+        delayed.SetResult(Result.Success(new LeaveRequestList([row], 1)));
+        Assert.False(await oldRefresh);
+        Assert.False(await Refresh());
+        Assert.Equal(new[] { LeaveListFilter.All, LeaveListFilter.Personal, LeaveListFilter.Personal,
+            LeaveListFilter.Personal, LeaveListFilter.Personal, LeaveListFilter.General, LeaveListFilter.General }, groups);
+    }
+
     private sealed class SelectedRowPage : LeaveRequestsPage
     {
         protected override Task OnParametersSetAsync()
