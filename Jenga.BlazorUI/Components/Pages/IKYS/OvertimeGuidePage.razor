@@ -6,7 +6,7 @@
     <header class="mb-4">
         <a class="btn btn-sm btn-outline-secondary mb-3" href="@BackUrl"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>@BackLabel</a>
         <h1 class="h3">Fazla Mesai Kullanım Kılavuzu</h1>
-        <p>Mesai kaydı oluşturma, amir onayı, çizelge yazdırma ve İK dönem işlemleri.</p>
+        <p>Mesai kaydı oluşturma, yönetici onayı, çizelge yazdırma ve İK dönem işlemleri.</p>
         <nav class="d-flex flex-wrap gap-2" aria-label="Kılavuz bölümleri">
             @foreach (var (id, label) in Topics)
             {
@@ -18,21 +18,21 @@
     <figure class="ot-guide-flow" aria-labelledby="ot-flow-title">
         <figcaption id="ot-flow-title" class="h5 mb-3">Fazla mesai akış şeması</figcaption>
         <div class="ot-flow-node">
-            <span class="ot-flow-role">Personel veya yetkili kullanıcı</span>
-            <strong>Mesaiyi gir ve amire gönder</strong>
+            <span class="ot-flow-role">Personel Veya Yetkili Kullanıcı</span>
+            <strong>Mesaiyi gir ve yöneticiye gönder</strong>
             <small>Taslak olarak kaydedilen mesai, gönderilene kadar onaya düşmez.</small>
         </div>
         <span class="ot-flow-arrow" aria-hidden="true">↓</span>
         <div class="ot-flow-node ot-flow-decision">
-            <span class="ot-flow-role">Amir</span>
+            <span class="ot-flow-role">Yönetici</span>
             <strong>Kaydı incele ve karar ver</strong>
         </div>
-        <div class="ot-flow-branches" role="group" aria-label="Amir kararları">
+        <div class="ot-flow-branches" role="group" aria-label="Yönetici kararları">
             <div class="ot-flow-branch">
                 <span class="ot-flow-arrow" aria-hidden="true">↓</span>
                 <div class="ot-flow-node ot-flow-correction">
                     <strong>Düzeltme İste</strong>
-                    <small>Personel kaydı düzeltir ve yeniden amire gönderir.</small>
+                    <small>Personel kaydı düzeltir ve yeniden yöneticiye gönderir.</small>
                 </div>
             </div>
             <div class="ot-flow-branch">
@@ -54,9 +54,9 @@
             <span class="ot-flow-arrow" aria-hidden="true">↓</span>
             <p class="small mb-2">Onaylanan kayıt için</p>
             <div class="ot-flow-node">
-                <span class="ot-flow-role">Personel ve birim amiri</span>
+                <span class="ot-flow-role">Personel Ve Birim Yöneticisi</span>
                 <strong>Çizelgeyi yazdır, imzalat ve sabitle</strong>
-                <small>İK toplama çağrısını açınca birim amiri çizelgeyi sabitler ve imzalı evrakı İK’ya teslim eder.</small>
+                <small>İK toplama çağrısını açınca birim yöneticisi çizelgeyi sabitler. İlgili personel imzalı evrakı İK’ya teslim eder.</small>
             </div>
             <span class="ot-flow-arrow" aria-hidden="true">↓</span>
             <div class="ot-flow-node">
@@ -78,18 +78,18 @@
         </figure>
         <ol>
             <li><strong>Mesailerim</strong> ekranında <strong>Mesai Ekle</strong> düğmesine basın.</li>
-            <li><strong>Başlangıç</strong> ve <strong>Bitiş</strong> tarihlerini ve saatlerini girin. Çalışma gece yarısını aşıyorsa bitiş için ertesi günü seçin. Bu durumda tek saat aralığı girin. Sistem kaydı takvim günlerine ayırır.</li>
+            <li><strong>Başlangıç</strong> ve <strong>Bitiş</strong> tarihlerini ve saatlerini girin. Çalışma gece yarısını aşıyorsa bitiş tarihi olarak ertesi günü seçin. Bu durumda tek saat aralığı girin. Sistem kaydı takvim günlerine ayırır.</li>
             <li>Aynı gün birden fazla kez çalıştıysanız <strong>Aynı güne başka saat aralığı ekle</strong> bağlantısını kullanın. Sabah ve akşam çalışmalarını ayrı aralıklar olarak girin. Aralıklar birbiriyle çakışamaz.</li>
             <li><strong>Çalışma sebebi</strong> alanına yapılan işi yazın. Formdaki <strong>Girilen çalışma süresi</strong> brüt süredir.</li>
-            <li>Sonradan tamamlamak için <strong>Taslak Kaydet</strong>, incelemeye göndermek için <strong>Amire Gönder</strong> düğmesine basın.</li>
+            <li>Sonradan tamamlamak için <strong>Taslak Kaydet</strong>, incelemeye göndermek için <strong>Yöneticiye Gönder</strong> düğmesine basın.</li>
         </ol>
         <details class="ot-guide-example">
             <summary>Mesai Ekle penceresinin ekran görüntüsünü göster</summary>
             <figure class="ot-guide-figure">
                 <a href="/images/overtime-guide/mesai-ekle.png" target="_blank" rel="noopener" aria-label="Mesai Ekle ekran görüntüsünü büyüt">
-                    <img src="/images/overtime-guide/mesai-ekle.png" alt="Mesai Ekle penceresinde başlangıç ve bitiş saatleri 17:00 ve 20:00. Alt sağdaki Taslak Kaydet düğmesi 2, Amire Gönder düğmesi 3 numarayla işaretli." width="850" height="900" loading="lazy" />
+                    <img src="/images/overtime-guide/mesai-ekle.png" alt="Mesai Ekle penceresinde başlangıç ve bitiş saatleri 17:00 ve 20:00. Alt sağdaki Taslak Kaydet düğmesi 2, Yöneticiye Gönder düğmesi 3 numarayla işaretli." width="850" height="900" loading="lazy" />
                 </a>
-                <figcaption><strong>2.</strong> Sonradan tamamlamak için <strong>Taslak Kaydet</strong>. <strong>3.</strong> Onaya sunmak için <strong>Amire Gönder</strong>.</figcaption>
+                <figcaption><strong>2.</strong> Sonradan tamamlamak için <strong>Taslak Kaydet</strong>. <strong>3.</strong> Onaya sunmak için <strong>Yöneticiye Gönder</strong>.</figcaption>
             </figure>
             <div class="ot-guide-sample">
                 <h4>Mesai Ekle · Örnek kayıt</h4>
@@ -106,9 +106,9 @@
         <ul>
             <li><strong>Tarih Aralığı</strong> düğmesinden başlangıç ve bitiş tarihlerini seçin, ardından <strong>Listeyi Göster</strong> düğmesine basın. Liste varsayılan olarak geçen ayın ilk gününden gelecek ayın son gününe kadar olan kayıtları kapsar.</li>
             <li>Tabloda arama yapabilir, <strong>Personel</strong>, <strong>Tarih</strong> ve <strong>Durum</strong> başlıklarına tıklayarak sıralayabilir, listeyi kopyalayabilir veya Excel’e aktarabilirsiniz. <strong>Yenile</strong> düğmesi güncel durumları getirir.</li>
-            <li><strong>Taslak</strong> kaydı <strong>Düzenle</strong> ile açın. Kayıt <strong>Amir onayında</strong> ise değişiklik için önce <strong>Geri Çek</strong> düğmesine basın.</li>
-            <li>Amir düzeltme istediyse kayıttaki gerekçeyi okuyun, <strong>Düzenle</strong> ile değişikliği yapın ve <strong>Amire Gönder</strong> düğmesine basın. Ret veya düzeltme kararının ayrıntıları için <strong>İşlemler</strong> penceresini açın.</li>
-            <li>Aynı kişi ve gün için mevcut kayıt varsa ek saatleri o kayda ekleyin. Kayıt onaylandıysa amirinizden düzeltme isteyin. Çizelgeye alınmış kayıt için İK’ya başvurun.</li>
+            <li><strong>Taslak</strong> kaydı <strong>Düzenle</strong> ile açın. Kayıt <strong>Yönetici onayında</strong> ise değişiklik için önce <strong>Geri Çek</strong> düğmesine basın.</li>
+            <li>Yönetici düzeltme istediyse kayıttaki gerekçeyi okuyun, <strong>Düzenle</strong> ile değişikliği yapın ve <strong>Yöneticiye Gönder</strong> düğmesine basın. Ret veya düzeltme kararının ayrıntıları için <strong>İşlemler</strong> penceresini açın.</li>
+            <li>Aynı kişi ve gün için mevcut kayıt varsa ek saatleri o kayda ekleyin. Kayıt onaylandıysa yöneticinizden düzeltme isteyin. Çizelgeye alınmış kayıt için İK’ya başvurun.</li>
         </ul>
     </section>
 
@@ -117,26 +117,26 @@
         <ol>
             <li>İK size yetki verdiğinde <strong>Başkası Adına Mesai</strong> sekmesini açıp <strong>Mesai Ekle</strong> düğmesine basın.</li>
             <li>Ad, soyad veya sicil numarasıyla arayarak mesaisi girilecek personeli işaretleyin. Aynı faaliyet için birden fazla kişiyi seçebilirsiniz.</li>
-            <li>Tarihleri, saatleri ve çalışma sebebini bir kez girip taslak olarak kaydedin veya amir onayına gönderin. Her kişi için ayrı kayıt oluşur ve kayıt ilgili kişinin amirine gider. Seçilenlerden biri için kayıt oluşturulamazsa toplu girişin tamamı durur.</li>
+            <li>Tarihleri, saatleri ve çalışma sebebini bir kez girip taslak olarak kaydedin veya yönetici onayına gönderin. Her kişi için ayrı kayıt oluşur ve kayıt ilgili kişinin yöneticisine gider. Seçilenlerden biri için kayıt oluşturulamazsa toplu girişin tamamı durur.</li>
             <li>Mevcut bir kaydı <strong>Düzenle</strong> ile açtığınızda değişiklik yalnızca o kayda uygulanır. Girişi yapan kullanıcı <strong>İşlemler</strong> penceresindeki geçmişte görünür.</li>
             <li>Çıktı için <strong>Dönemler ve Toplama Çağrıları</strong> bölümünde <strong>Çizelgesi görüntülenecek personel</strong> alanından kişiyi seçin. İlgili dönemde <strong>Çizelgeyi Görüntüle / Yazdır</strong> düğmesine basın. Çizelgenin altındaki <strong>Hesaplama Ayrıntıları</strong> bölümünde seçili kişinin haftalık hesabını inceleyebilirsiniz.</li>
         </ol>
     </section>
 
     <section id="amir" class="ot-guide-section">
-        <h2>Amir işlemleri</h2>
+        <h2>Yönetici işlemleri</h2>
         <figure class="ot-guide-figure">
-            <a href="/images/overtime-guide/amir.png" target="_blank" rel="noopener" aria-label="Amir İşlemleri ekran görüntüsünü büyüt">
-                <img src="/images/overtime-guide/amir.png" alt="Amir İşlemleri sekmesi 1, kayıt satırındaki Onayla, Reddet ve Düzeltme İste düğmeleri 2, 3 ve 4, dönem kartındaki Çizelgeyi Sabitle ve Aç düğmesi 5 numarayla işaretli." width="1240" height="860" loading="lazy" />
+            <a href="/images/overtime-guide/amir.png" target="_blank" rel="noopener" aria-label="Yönetici İşlemleri ekran görüntüsünü büyüt">
+                <img src="/images/overtime-guide/amir.png" alt="Yönetici İşlemleri sekmesi 1, kayıt satırındaki Onayla, Reddet ve Düzeltme İste düğmeleri 2, 3 ve 4, dönem kartındaki Çizelgeyi Sabitle ve Aç düğmesi 5 numarayla işaretli." width="1240" height="860" loading="lazy" />
             </a>
-            <figcaption><strong>1.</strong> Amir İşlemleri sekmesini açın. Kayda göre <strong>2.</strong> Onayla, <strong>3.</strong> Reddet veya <strong>4.</strong> Düzeltme İste seçeneğini kullanın. <strong>5.</strong> Birimin tüm kayıtları sonuçlanınca Çizelgeyi Sabitle ve Aç.</figcaption>
+            <figcaption><strong>1.</strong> Yönetici İşlemleri sekmesini açın. Kayda göre <strong>2.</strong> Onayla, <strong>3.</strong> Reddet veya <strong>4.</strong> Düzeltme İste seçeneğini kullanın. <strong>5.</strong> Birimin tüm kayıtları sonuçlanınca Çizelgeyi Sabitle ve Aç.</figcaption>
         </figure>
         <ol>
-            <li><strong>Amir İşlemleri</strong> sekmesini açın. İlgili tarih aralığını seçip personelin çalışma saatlerini ve çalışma sebebini inceleyin.</li>
+            <li><strong>Yönetici İşlemleri</strong> sekmesini açın. İlgili tarih aralığını seçip personelin çalışma saatlerini ve çalışma sebebini inceleyin.</li>
             <li>Uygun kayıtta <strong>Onayla</strong> düğmesine basın. Değişiklik gerekiyorsa <strong>Düzeltme İste</strong>, kabul etmiyorsanız <strong>Reddet</strong> düğmesini kullanın. Açılan pencerede gerekçeyi yazıp kararı kaydedin.</li>
-            <li>Onaylı bir kayıt çizelgeye alınmadan önce tekrar düzeltmeye gönderilebilir. Kendi mesai kaydınıza amir onayı veremezsiniz.</li>
+            <li>Onaylı bir kayıt çizelgeye alınmadan önce tekrar düzeltmeye gönderilebilir. Kendi mesai kaydınıza yönetici onayı veremezsiniz.</li>
             <li>İK toplama çağrısı açtığında dönem kartında biriminizi ve son teslim tarihini kontrol edin. Personelin imzaya sunduğu çizelgeleri inceleyin. Taslak, onay veya düzeltme bekleyen kayıtlar sonuçlandıktan sonra <strong>Çizelgeyi Sabitle ve Aç</strong> düğmesine basın.</li>
-            <li>Sabitlemeden sonra dönem kartındaki <strong>Birim Çizelgesi</strong> bağlantısından belgeye yeniden erişebilirsiniz. İmzalı nüshayı İK’ya teslim edin. Sabitlenmiş kayıtlarda düzeltme gerekiyorsa İK birimi yeniden açabilir.</li>
+            <li>Sabitlemeden sonra dönem kartındaki <strong>Birim Çizelgesi</strong> bağlantısından belgeye yeniden erişebilirsiniz. Sabitlenmiş kayıtlarda düzeltme gerekiyorsa İK birimi yeniden açabilir.</li>
         </ol>
     </section>
 
@@ -146,7 +146,7 @@
             <li><strong>Dönemler ve Toplama Çağrıları</strong> bölümünde ilgili dönemi bulun. Kendi belgeniz için <strong>Kendi Çizelgem</strong> bağlantısını açın. Dönem listede yoksa tarih filtresini ve İK’nın toplama çağrısı açıp açmadığını kontrol edin.</li>
             <li>Çizelgede yalnızca onaylı mesailer yer alır. <strong>Brüt Süre</strong> girilen toplam çalışmayı, <strong>Net Süre</strong> dinlenme kesintisi sonrası günlük süreyi gösterir.</li>
             <li><strong>Yazdır</strong> düğmesine basın. Kâğıt çıktı için yazıcıyı, dosya oluşturmak için <strong>PDF olarak kaydet</strong> seçeneğini kullanın.</li>
-            <li>Personel çizelgesini birim çizelgesi sabitlenmeden önce alıp direktörünüze imzalatabilirsiniz. Çizelgeyi hangi ekrandan açtığınıza ve personelin bağlı olduğu üstlere göre imza alanları değişebilir.</li>
+            <li>Personel çizelgesini birim çizelgesi sabitlenmeden önce alıp yöneticinize imzalatabilirsiniz. Çizelgeyi hangi ekrandan açtığınıza ve personelin bağlı olduğu üstlere göre imza alanları değişebilir.</li>
         </ol>
     </section>
 
@@ -219,8 +219,8 @@
             <p>İK’nın personelin aktif birim ve unvan bilgilerini, unvan için 40/45 saat çalışma grubunu ve kadro harici personelin kurumunu kontrol etmesini isteyin. Tanımlar tamamlandıktan sonra işlemi tekrar deneyin.</p>
         </details>
         <details class="ot-guide-example">
-            <summary>Başkası Adına Mesai veya Amir İşlemleri sekmesi görünmüyor</summary>
-            <p>Başkası adına giriş sekmesi yetki tanımlandığında, amir sekmesi ilgili yönetici ataması yapıldığında görünür. Yetki veya atama yeni değiştiyse sayfayı yenileyin. Sekme hâlâ yoksa İK ile görüşün.</p>
+            <summary>Başkası Adına Mesai veya Yönetici İşlemleri sekmesi görünmüyor</summary>
+            <p>Başkası adına giriş sekmesi yetki tanımlandığında, yönetici sekmesi ilgili yönetici ataması yapıldığında görünür. Yetki veya atama yeni değiştiyse sayfayı yenileyin. Sekme hâlâ yoksa İK ile görüşün.</p>
         </details>
         <details class="ot-guide-example">
             <summary>Çizelgeyi sabitleyemiyorum veya liste önizleme olarak açılıyor</summary>
@@ -253,7 +253,7 @@
     };
     private static readonly (string Id, string Label)[] Topics =
     [
-        ("personel", "Personel"), ("baskasi", "Başkası adına mesai"), ("amir", "Amir"),
+        ("personel", "Personel"), ("baskasi", "Başkası adına mesai"), ("amir", "Yönetici"),
         ("cikti", "Çizelge ve PDF"), ("ik", "İK"), ("hesap", "Hesaplama kuralları"), ("sorunlar", "Sık karşılaşılan durumlar")
     ];
 }
