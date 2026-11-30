@@ -1,0 +1,38 @@
+@implements IAsyncDisposable
+@inject ILogger<ListAutoRefresh> Logger
+
+@code {
+    [Parameter, EditorRequired] public Func<CancellationToken, Task> Refresh { get; set; } = default!;
+
+    private readonly CancellationTokenSource _stop = new();
+    private Task? _loop;
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender) _loop = RunAsync(_stop.Token);
+    }
+
+    private async Task RunAsync(CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                try { await InvokeAsync(() => Refresh(token)); }
+                catch (Exception ex) when (!token.IsCancellationRequested)
+                {
+                    Logger.LogWarning(ex, "Liste otomatik olarak yenilenemedi.");
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _stop.Cancel();
+        if (_loop is not null) await _loop;
+        _stop.Dispose();
+    }
+}

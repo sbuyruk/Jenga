@@ -21,6 +21,10 @@ else if (_error is not null)
 }
 else
 {
+@if (_displayedPersonId.HasValue)
+{
+    <ListAutoRefresh Refresh="RefreshCardsAsync" />
+}
 <div class="workspace-shell">
     <section class="workspace-hero">
         <div class="workspace-hero__content">
@@ -270,6 +274,7 @@ else
     private bool _canReadPrivate = true;
     private bool _canReadInventory = true;
     private bool _initialized;
+    private int? _displayedPersonId;
     private string DisplayName { get; set; } = "Kullanıcı";
     private string Department { get; set; } = "Belirtilmemiş";
     private string Position { get; set; } = "Belirtilmemiş";
@@ -316,6 +321,7 @@ else
             }
 
             await LoadDashboardAsync(personel);
+            _displayedPersonId = personel?.Id;
         }
         catch (Exception ex)
         {
@@ -340,19 +346,7 @@ else
 
         if (_selectedSummary is not null)
         {
-            _taskApprovals = _selectedSummary.TaskApprovals.Take(4).Select(x => new TaskApprovalItem(
-                GetTaskApprovalTitle(x.Description),
-                $"{x.Date:dd.MM.yyyy} – {x.EndDate:dd.MM.yyyy} · {x.Destination}",
-                (ApprovalStatus?)x.ApprovalValue switch
-                {
-                    ApprovalStatus.PendingApproval => "waiting", ApprovalStatus.Approved => "completed",
-                    ApprovalStatus.Rejected => "critical", _ => "inprogress"
-                },
-                (ApprovalStatus?)x.ApprovalValue switch
-                {
-                    ApprovalStatus.PendingApproval => "Onay Bekliyor", ApprovalStatus.Approved => "Onaylandı",
-                    ApprovalStatus.Rejected => "Reddedildi", ApprovalStatus.NotRequired => "Onay Gerekmiyor", _ => "Diğer"
-                })).ToList();
+            SetSummaryTasks(_selectedSummary);
             Department = _selectedSummary.UnitName ?? "Belirtilmemiş";
             Position = _selectedSummary.Title ?? "Belirtilmemiş";
             EmploymentDate = _selectedSummary.StartDate?.ToString("dd.MM.yyyy") ?? "Belirtilmedi";
@@ -360,29 +354,7 @@ else
         }
         else
         {
-            var taskApprovalResult = await GorevOnayService.GetTaskApprovalListAsync(
-                personel.Id,
-                authorizedUnitView: false);
-
-            if (taskApprovalResult.IsSuccess && taskApprovalResult.Value is not null)
-            {
-                _taskApprovals = taskApprovalResult.Value
-                    .Take(4)
-                    .Select(x => new TaskApprovalItem(
-                        GetTaskApprovalTitle(x.Reason),
-                        x.StartDate.HasValue
-                            ? $"{x.StartDate:dd.MM.yyyy} – {x.EndDate:dd.MM.yyyy}{(string.IsNullOrWhiteSpace(x.Destination) ? "" : $" · {x.Destination}")}"
-                            : x.Destination ?? "Tarih belirtilmedi",
-                        (ApprovalStatus)x.ManagerApprovalValue switch
-                        {
-                            ApprovalStatus.PendingApproval => "waiting",
-                            ApprovalStatus.Approved => "completed",
-                            ApprovalStatus.Rejected => "critical",
-                            _ => "inprogress"
-                        },
-                        x.ManagerApprovalDisplay))
-                    .ToList();
-            }
+            await LoadPersonalTasksAsync(personel.Id, CancellationToken.None);
 
             var jobInfo = await db.IsBilgileri_Table
                 .AsNoTracking()
@@ -431,89 +403,7 @@ else
 
         if (_canReadPrivate)
         {
-            var leavePeriods = await db.IzinDonem_Table
-                .AsNoTracking()
-                .Where(x => x.PersonelId == personel.Id)
-                .OrderByDescending(x => x.BaslangicTarihi ?? DateTime.MinValue)
-                .ToListAsync();
-
-            var today = DateTime.Today;
-            var leavePeriod = leavePeriods.FirstOrDefault(x => x.BaslangicTarihi is not { } start || start.Date <= today);
-            var previousYearBalances = leavePeriods
-                .Where(x => x.BaslangicTarihi.HasValue && x.BaslangicTarihi.Value.Year < today.Year)
-                .Select(x => TryParseDayValue(x.KalanIzin))
-                .Where(x => x.HasValue)
-                .ToList();
-            LeavePreviousYearsRemainingDays = previousYearBalances.Count > 0
-                ? previousYearBalances.Sum(x => x!.Value)
-                : null;
-
-            if (leavePeriod is not null)
-            {
-                var total = TryParseDayValue(leavePeriod.IzinHakki);
-                var used = TryParseDayValue(leavePeriod.KullanilanIzin);
-                var remaining = TryParseDayValue(leavePeriod.KalanIzin);
-                LeaveTotalDays = total ?? (remaining.HasValue && used.HasValue ? Math.Max(0, remaining.Value + used.Value) : null);
-                LeaveUsedDays = used;
-                LeaveRemainingDays = remaining ?? (LeaveTotalDays.HasValue && used.HasValue
-                    ? Math.Max(0, LeaveTotalDays.Value - used.Value)
-                    : null);
-                LeaveUsagePercent = LeaveTotalDays > 0 && LeaveUsedDays.HasValue
-                    ? Math.Clamp((LeaveUsedDays.Value * 100) / LeaveTotalDays.Value, 0, 100)
-                    : null;
-                LeaveTotalRemainingDays = LeaveRemainingDays.HasValue && LeavePreviousYearsRemainingDays.HasValue
-                    ? LeaveRemainingDays.Value + LeavePreviousYearsRemainingDays.Value
-                    : LeaveRemainingDays ?? LeavePreviousYearsRemainingDays;
-            }
-            else
-            {
-                LeaveTotalDays = 0;
-                LeaveUsedDays = 0;
-                LeaveRemainingDays = 0;
-                LeaveTotalRemainingDays = LeavePreviousYearsRemainingDays;
-                LeaveUsagePercent = 0;
-            }
-
-            var leaveRequests = await db.IzinTalep_Table
-                .AsNoTracking()
-                .Where(x => x.PersonelId == personel.Id && x.Aktif == true)
-                .OrderByDescending(x => x.BaslangicTarihi ?? DateTime.MinValue)
-                .Take(4)
-                .Select(x => new { x.IzinTipi, x.BaslangicTarihi, x.BitisTarihi, x.OnayDurumu })
-                .ToListAsync();
-
-            var leaveTypes = await db.IzinTanim_Table
-                .AsNoTracking()
-                .ToDictionaryAsync(x => x.Id, x => x.Adi);
-
-            _leaveRequests = leaveRequests
-                .Select(x => new LeaveRequestItem(
-                    x.IzinTipi.HasValue && leaveTypes.TryGetValue(x.IzinTipi.Value, out var leaveType) && !string.IsNullOrWhiteSpace(leaveType)
-                        ? leaveType
-                        : "İzin talebi",
-                    x.BaslangicTarihi.HasValue
-                        ? $"{x.BaslangicTarihi:dd.MM.yyyy} – {x.BitisTarihi:dd.MM.yyyy}"
-                        : "Tarih belirtilmedi",
-                    x.OnayDurumu switch
-                    {
-                        IzinTalep.OnayDurumuTipi.IslemBekliyor => "waiting",
-                        IzinTalep.OnayDurumuTipi.KontrolEdildi => "inprogress",
-                        IzinTalep.OnayDurumuTipi.KayitlaraIslendi => "completed",
-                        IzinTalep.OnayDurumuTipi.Reddedildi or IzinTalep.OnayDurumuTipi.IptalEdildi => "critical",
-                        IzinTalep.OnayDurumuTipi.DilekceBekleniyor => "waiting",
-                        _ => "waiting"
-                    },
-                    x.OnayDurumu switch
-                    {
-                        IzinTalep.OnayDurumuTipi.IslemBekliyor => "İşlem Bekliyor",
-                        IzinTalep.OnayDurumuTipi.KontrolEdildi => "Kontrol Edildi",
-                        IzinTalep.OnayDurumuTipi.KayitlaraIslendi => "Kayıtlara İşlendi",
-                        IzinTalep.OnayDurumuTipi.Reddedildi => "Reddedildi",
-                        IzinTalep.OnayDurumuTipi.IptalEdildi => "İptal Edildi",
-                        IzinTalep.OnayDurumuTipi.DilekceBekleniyor => "Dilekçe Bekleniyor",
-                        _ => "Durum belirtilmedi"
-                    }))
-                .ToList();
+            await LoadLeaveCardsAsync(db, personel.Id, CancellationToken.None);
 
         }
         if (_canReadInventory)
@@ -568,6 +458,160 @@ else
                     "#2563eb"))
                 .ToList();
         }
+    }
+
+    private async Task RefreshCardsAsync(CancellationToken token)
+    {
+        if (_displayedPersonId is not { } id) return;
+        var current = await CurrentUserService.GetCurrentPersonelAsync();
+        if (PersonelId.HasValue)
+        {
+            var summary = await SummaryService.GetAsync(id, token);
+            if (token.IsCancellationRequested || summary.IsFailure) return;
+            SetSummaryTasks(summary.Value);
+            _canReadPrivate = current?.Id == id || await CurrentUserService.HasPermissionAsync(ModuleName.IKYS, Operation.Manage);
+        }
+        else
+        {
+            if (current?.Id != id) return;
+            await LoadPersonalTasksAsync(id, token);
+        }
+        if (_canReadPrivate && !token.IsCancellationRequested)
+        {
+            await using var db = await DbFactory.CreateDbContextAsync(token);
+            await LoadLeaveCardsAsync(db, id, token);
+        }
+        if (!token.IsCancellationRequested) StateHasChanged();
+    }
+
+    private void SetSummaryTasks(PersonelSummary summary)
+    {
+        _taskApprovals = summary.TaskApprovals.Take(4).Select(x => new TaskApprovalItem(
+            GetTaskApprovalTitle(x.Description),
+            $"{x.Date:dd.MM.yyyy} – {x.EndDate:dd.MM.yyyy} · {x.Destination}",
+            (ApprovalStatus?)x.ApprovalValue switch
+            {
+                ApprovalStatus.PendingApproval => "waiting", ApprovalStatus.Approved => "completed",
+                ApprovalStatus.Rejected => "critical", _ => "inprogress"
+            },
+            (ApprovalStatus?)x.ApprovalValue switch
+            {
+                ApprovalStatus.PendingApproval => "Onay Bekliyor", ApprovalStatus.Approved => "Onaylandı",
+                ApprovalStatus.Rejected => "Reddedildi", ApprovalStatus.NotRequired => "Onay Gerekmiyor", _ => "Diğer"
+            })).ToList();
+    }
+
+    private async Task LoadPersonalTasksAsync(int personelId, CancellationToken token)
+    {
+        var taskApprovalResult = await GorevOnayService.GetTaskApprovalListAsync(
+            personelId,
+            authorizedUnitView: false, cancellationToken: token, limit: 4);
+
+        if (!token.IsCancellationRequested && taskApprovalResult.IsSuccess && taskApprovalResult.Value is not null)
+        {
+            _taskApprovals = taskApprovalResult.Value
+                .Select(x => new TaskApprovalItem(
+                    GetTaskApprovalTitle(x.Reason),
+                    x.StartDate.HasValue
+                        ? $"{x.StartDate:dd.MM.yyyy} – {x.EndDate:dd.MM.yyyy}{(string.IsNullOrWhiteSpace(x.Destination) ? "" : $" · {x.Destination}")}"
+                        : x.Destination ?? "Tarih belirtilmedi",
+                    (ApprovalStatus)x.ManagerApprovalValue switch
+                    {
+                        ApprovalStatus.PendingApproval => "waiting",
+                        ApprovalStatus.Approved => "completed",
+                        ApprovalStatus.Rejected => "critical",
+                        _ => "inprogress"
+                    },
+                    x.ManagerApprovalDisplay))
+                .ToList();
+        }
+    }
+
+    private async Task LoadLeaveCardsAsync(ApplicationDbContext db, int personelId, CancellationToken token)
+    {
+        var leavePeriods = await db.IzinDonem_Table
+            .AsNoTracking()
+            .Where(x => x.PersonelId == personelId)
+            .OrderByDescending(x => x.BaslangicTarihi ?? DateTime.MinValue)
+            .ToListAsync(token);
+
+        var today = DateTime.Today;
+        var leavePeriod = leavePeriods.FirstOrDefault(x => x.BaslangicTarihi is not { } start || start.Date <= today);
+        var previousYearBalances = leavePeriods
+            .Where(x => x.BaslangicTarihi.HasValue && x.BaslangicTarihi.Value.Year < today.Year)
+            .Select(x => TryParseDayValue(x.KalanIzin))
+            .Where(x => x.HasValue)
+            .ToList();
+        LeavePreviousYearsRemainingDays = previousYearBalances.Count > 0
+            ? previousYearBalances.Sum(x => x!.Value)
+            : null;
+
+        if (leavePeriod is not null)
+        {
+            var total = TryParseDayValue(leavePeriod.IzinHakki);
+            var used = TryParseDayValue(leavePeriod.KullanilanIzin);
+            var remaining = TryParseDayValue(leavePeriod.KalanIzin);
+            LeaveTotalDays = total ?? (remaining.HasValue && used.HasValue ? Math.Max(0, remaining.Value + used.Value) : null);
+            LeaveUsedDays = used;
+            LeaveRemainingDays = remaining ?? (LeaveTotalDays.HasValue && used.HasValue
+                ? Math.Max(0, LeaveTotalDays.Value - used.Value)
+                : null);
+            LeaveUsagePercent = LeaveTotalDays > 0 && LeaveUsedDays.HasValue
+                ? Math.Clamp((LeaveUsedDays.Value * 100) / LeaveTotalDays.Value, 0, 100)
+                : null;
+            LeaveTotalRemainingDays = LeaveRemainingDays.HasValue && LeavePreviousYearsRemainingDays.HasValue
+                ? LeaveRemainingDays.Value + LeavePreviousYearsRemainingDays.Value
+                : LeaveRemainingDays ?? LeavePreviousYearsRemainingDays;
+        }
+        else
+        {
+            LeaveTotalDays = 0;
+            LeaveUsedDays = 0;
+            LeaveRemainingDays = 0;
+            LeaveTotalRemainingDays = LeavePreviousYearsRemainingDays;
+            LeaveUsagePercent = 0;
+        }
+
+        var leaveRequests = await db.IzinTalep_Table
+            .AsNoTracking()
+            .Where(x => x.PersonelId == personelId && x.Aktif == true)
+            .OrderByDescending(x => x.BaslangicTarihi ?? DateTime.MinValue)
+            .Take(4)
+            .Select(x => new { x.IzinTipi, x.BaslangicTarihi, x.BitisTarihi, x.OnayDurumu })
+            .ToListAsync(token);
+
+        var leaveTypes = await db.IzinTanim_Table
+            .AsNoTracking()
+            .ToDictionaryAsync(x => x.Id, x => x.Adi, token);
+
+        _leaveRequests = leaveRequests
+            .Select(x => new LeaveRequestItem(
+                x.IzinTipi.HasValue && leaveTypes.TryGetValue(x.IzinTipi.Value, out var leaveType) && !string.IsNullOrWhiteSpace(leaveType)
+                    ? leaveType
+                    : "İzin talebi",
+                x.BaslangicTarihi.HasValue
+                    ? $"{x.BaslangicTarihi:dd.MM.yyyy} – {x.BitisTarihi:dd.MM.yyyy}"
+                    : "Tarih belirtilmedi",
+                x.OnayDurumu switch
+                {
+                    IzinTalep.OnayDurumuTipi.IslemBekliyor => "waiting",
+                    IzinTalep.OnayDurumuTipi.KontrolEdildi => "inprogress",
+                    IzinTalep.OnayDurumuTipi.KayitlaraIslendi => "completed",
+                    IzinTalep.OnayDurumuTipi.Reddedildi or IzinTalep.OnayDurumuTipi.IptalEdildi => "critical",
+                    IzinTalep.OnayDurumuTipi.DilekceBekleniyor => "waiting",
+                    _ => "waiting"
+                },
+                x.OnayDurumu switch
+                {
+                    IzinTalep.OnayDurumuTipi.IslemBekliyor => "İşlem Bekliyor",
+                    IzinTalep.OnayDurumuTipi.KontrolEdildi => "Kontrol Edildi",
+                    IzinTalep.OnayDurumuTipi.KayitlaraIslendi => "Kayıtlara İşlendi",
+                    IzinTalep.OnayDurumuTipi.Reddedildi => "Reddedildi",
+                    IzinTalep.OnayDurumuTipi.IptalEdildi => "İptal Edildi",
+                    IzinTalep.OnayDurumuTipi.DilekceBekleniyor => "Dilekçe Bekleniyor",
+                    _ => "Durum belirtilmedi"
+                }))
+            .ToList();
     }
 
     private static int? TryParseDayValue(string? value)

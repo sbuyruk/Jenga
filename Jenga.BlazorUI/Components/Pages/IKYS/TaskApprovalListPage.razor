@@ -53,6 +53,7 @@
         }
         else
         {
+            <ListAutoRefresh Refresh="RefreshAsync" />
             <p class="text-muted small">@(IsPersonalView ? "Tüm kişisel görev geçmişiniz gösterilir. Ödenmemiş, onay bekleyen veya onay gerekmeyen görevlerinizi dönüş tarihinden itibaren 14 gün içinde düzenleyebilirsiniz." : "Son bir yıl içinde biten ve gelecek görevler gösterilir. Rapor ve ödeme için yalnızca onaylanmış veya onay gerekmeyen, ödenmemiş görevler seçilebilir.")</p>
             @if (!IsPersonalView)
             {
@@ -155,6 +156,18 @@
     private bool _isLoading = true;
     private string? _loadError, _message, _loadedUrl;
     private int _loadVersion;
+    private bool CanRefresh => !_isLoading && !_isBusy && !_confirmPaid && _loadedUrl == NavigationManager.Uri;
+
+    private async Task RefreshAsync(CancellationToken token)
+    {
+        if (!CanRefresh) return;
+        var version = _loadVersion;
+        var result = await GorevOnayService.GetTaskApprovalListAsync(_currentPersonel?.Id, !IsPersonalView, token);
+        if (token.IsCancellationRequested || !CanRefresh || version != _loadVersion || result.IsFailure) return;
+        _items = result.Value;
+        _selectedIds.IntersectWith(_items.Where(item => item.CanReport).Select(item => item.TaskApprovalId));
+        StateHasChanged();
+    }
     private IEnumerable<TaskApprovalListItem> SelectablePageItems => _table?.CurrentPageItems.Where(x => x.CanReport) ?? [];
     private bool AreAllSelected => SelectablePageItems.Any() && SelectablePageItems.All(x => _selectedIds.Contains(x.TaskApprovalId));
 

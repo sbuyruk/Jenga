@@ -24,6 +24,7 @@
     }
     else
     {
+        <ListAutoRefresh Refresh="RefreshAsync" />
         @if (_workspace.IsManager || _workspace.DelegatedPeople.Count > 0)
         {
             <div class="nav nav-pills gap-2 mb-3">
@@ -62,7 +63,7 @@
         }
         else
         {
-            <OvertimeManagerTable Entries="_workspace.Entries" @bind-IsBusy="_busy" OnReviewed="LoadAsync" />
+            <OvertimeManagerTable @ref="_managerTable" Entries="_workspace.Entries" @bind-IsBusy="_busy" OnReviewed="LoadAsync" />
         }
 
 
@@ -144,23 +145,47 @@
         Navigation.NavigateTo($"/ikys/overtime/report/{periodId}?personelId={_reportPersonelId}&returnTo=delegated");
     }
 
-    private async Task LoadAsync()
+    private OvertimeManagerTable? _managerTable;
+    private bool CanRefresh => !_busy && !_editing && !_filterOpen && _history is null
+        && (_scope != "team" || _managerTable?.HasOpenDialog != true);
+
+    private Task LoadAsync() => LoadWorkspaceAsync(false, CancellationToken.None);
+    private Task RefreshAsync(CancellationToken token) => LoadWorkspaceAsync(true, token);
+
+    private async Task LoadWorkspaceAsync(bool background, CancellationToken token)
     {
-        _busy = true;
+        if (background && !CanRefresh) return;
+        var workspace = _workspace;
+        var scope = _scope;
+        var start = _start;
+        var end = _end;
+        bool Stale() => token.IsCancellationRequested || (background &&
+            (!CanRefresh || workspace != _workspace || scope != _scope || start != _start || end != _end));
+        if (!background) _busy = true;
         try
         {
-            var result = await Overtime.LoadAsync(_scope, _start, _end);
-            if (result.IsSuccess && _scope == "delegated" && result.Value.DelegatedPeople.Count == 0)
+            var result = await Overtime.LoadAsync(scope, start, end, token);
+            if (Stale()) return;
+            if (result.IsSuccess && scope == "delegated" && result.Value.DelegatedPeople.Count == 0)
             {
-                _scope = "mine";
-                _editing = false;
-                _history = null;
-                result = await Overtime.LoadAsync("mine", _start, _end);
+                result = await Overtime.LoadAsync("mine", start, end, token);
+                if (Stale()) return;
+                if (result.IsSuccess)
+                {
+                    _scope = "mine";
+                    _editing = false;
+                    _history = null;
+                }
             }
-            if (result.IsSuccess) _workspace = result.Value;
-            else ToastService.ShowError(result.Error.Message, 6000);
+            if (result.IsSuccess)
+            {
+                _workspace = result.Value;
+                if (!_workspace.DelegatedPeople.Any(p => p.Id == _reportPersonelId)) _reportPersonelId = 0;
+                if (background) StateHasChanged();
+            }
+            else if (!background) ToastService.ShowError(result.Error.Message, 6000);
         }
-        finally { _busy = false; }
+        finally { if (!background) _busy = false; }
     }
 
     private async Task ApplyFilter((DateTime Start, DateTime End) range)

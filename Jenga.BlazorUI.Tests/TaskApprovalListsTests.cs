@@ -20,6 +20,47 @@ namespace Jenga.BlazorUI.Tests;
 public sealed class TaskApprovalListsTests
 {
     [Fact]
+    public async Task AutoRefreshPreservesEligibleSelectionsAndDefersAnOutstandingReadDuringConfirmation()
+    {
+        var navigation = new Navigation("/ikys/task-approvals");
+        var capture = new Capture();
+        var response = new TaskCompletionSource<Result<List<TaskApprovalListItem>>>();
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton<NavigationManager>(navigation);
+        services.AddSingleton<IComponentActivator>(capture);
+        services.AddSingleton(Fake<ICurrentUserService>((method, _) => method == "HasPermissionAsync"
+            ? Task.FromResult(true) : Task.FromResult<Personel?>(new() { Id = 2 })));
+        services.AddSingleton(Fake<IGorevOnayService>((_, _) => response.Task));
+        services.AddSingleton(Fake<IJSRuntime>((method, _) => throw new InvalidOperationException(method)));
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new TestRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var root = renderer.BeginRenderingComponent(typeof(TaskApprovalListPage), ParameterView.Empty);
+            await root.QuiescenceTask;
+            var page = capture.Page!;
+            Task Load(string method, params object[] args) => (Task)typeof(TaskApprovalListPage)
+                .GetMethod(method, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(page, args)!;
+            TaskApprovalListItem Approved(int id) => new() { TaskApprovalId = id, ManagerApprovalValue = 1 };
+            response.SetResult(Result.Success(new List<TaskApprovalListItem> { Approved(1), Approved(2), Approved(3) }));
+            await Load("LoadAsync");
+            var selected = (HashSet<int>)typeof(TaskApprovalListPage).GetField("_selectedIds",
+                BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(page)!;
+            selected.UnionWith([1, 2, 3]);
+            response = new();
+            var refresh = Load("RefreshAsync", CancellationToken.None);
+            Set(page, "_confirmPaid", true);
+            response.SetResult(Result.Success(new List<TaskApprovalListItem> { Approved(1),
+                new() { TaskApprovalId = 2, ManagerApprovalValue = 1, IsPaid = true }, Approved(4) }));
+            await refresh;
+            Assert.Equal(new[] { 1, 2, 3 }, selected.Order());
+            Set(page, "_confirmPaid", false);
+            await Load("RefreshAsync", CancellationToken.None);
+            Assert.Equal(new[] { 1 }, selected);
+        });
+    }
+
+    [Fact]
     public async Task NavigationBetweenListsReloadsScopeOnTheSameComponentAndClearsSelections()
     {
         var navigation = new Navigation("/ikys/task-approvals");

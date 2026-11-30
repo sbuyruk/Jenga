@@ -1,8 +1,10 @@
 using Jenga.DataAccess.Data;
+using Jenga.Models.Enums;
 using Jenga.Models.IKYS;
 using Jenga.Utility.Logging;
 using Jenga.Utility.Results;
 using Microsoft.EntityFrameworkCore;
+using Status = Jenga.Models.IKYS.IzinTalep.OnayDurumuTipi;
 
 namespace Jenga.DataAccess.Services.IKYS;
 
@@ -16,6 +18,32 @@ public class IzinTalepService : IIzinTalepService
     {
         _dbFactory = dbFactory ?? throw new ArgumentNullException(nameof(dbFactory));
         _logService = logService ?? throw new ArgumentNullException(nameof(logService));
+    }
+
+    public async Task<Result<List<BekleyenIzinSatiri>>> GetBekleyenTaleplerAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+            var rows = await (from request in db.IzinTalep_Table.AsNoTracking()
+                join type in db.IzinTanim_Table on request.IzinTipi equals (int?)type.Id into types
+                from type in types.DefaultIfEmpty()
+                where request.Aktif == true && (request.OnayDurumu == null || request.OnayDurumu == Status.IslemBekliyor ||
+                    request.OnayDurumu == Status.DilekceBekleniyor || request.OnayDurumu == Status.KontrolEdildi)
+                where !db.IzinHareket_Table.Any(m => m.IzinTalepId == request.Id)
+                orderby request.BaslangicTarihi descending, request.Id descending
+                select new BekleyenIzinSatiri(
+                    request.Personel!.IsBilgileri!.CalismaDurumu == CalismaDurumu.Calisiyor
+                        ? request.Personel.Adi + " " + request.Personel.Soyadi : "–",
+                    type == null ? "Tip " + request.IzinTipi : type.Adi ?? "Bilinmiyor",
+                    request.BaslangicTarihi, request.BitisTarihi, request.Sure ?? "–")).ToListAsync(cancellationToken);
+            return Result.Success(rows);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logService.LogException(ex, $"{Source}.GetBekleyenTaleplerAsync");
+            return Result.Failure<List<BekleyenIzinSatiri>>(Error.Unexpected("Bekleyen izin talepleri getirilemedi.", ex));
+        }
     }
 
     public async Task<Result<List<IzinTalep>>> GetAllAsync(CancellationToken cancellationToken = default)
