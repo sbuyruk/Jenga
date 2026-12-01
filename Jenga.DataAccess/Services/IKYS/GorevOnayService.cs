@@ -329,7 +329,8 @@ public class GorevOnayService : IGorevOnayService
     public async Task<Result<List<TaskApprovalListItem>>> GetTaskApprovalListAsync(
         int? currentPersonelId,
         bool authorizedUnitView,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int? limit = null)
     {
         try
         {
@@ -345,12 +346,14 @@ public class GorevOnayService : IGorevOnayService
             else
                 query = query.Where(x => x.PersonelId == currentPersonelId);
 
-            var items = authorizedUnitView
-                ? await query.OrderByDescending(x => x.StartDate)
+            query = authorizedUnitView
+                ? query.OrderByDescending(x => x.StartDate)
                     .ThenBy(x => x.ManagerApprovalValue == (int)ApprovalStatus.PendingApproval ? 0 : 1)
-                    .ThenByDescending(x => x.EndDate).ThenByDescending(x => x.TaskApprovalId).ToListAsync(cancellationToken)
-                : await query.OrderByDescending(x => x.EndDate).ThenByDescending(x => x.StartDate)
-                    .ThenByDescending(x => x.TaskApprovalId).ToListAsync(cancellationToken);
+                    .ThenByDescending(x => x.EndDate).ThenByDescending(x => x.TaskApprovalId)
+                : query.OrderByDescending(x => x.EndDate).ThenByDescending(x => x.StartDate)
+                    .ThenByDescending(x => x.TaskApprovalId);
+            if (limit.HasValue) query = query.Take(limit.Value);
+            var items = await query.ToListAsync(cancellationToken);
 
             ApplyCalculationFlags(items);
             return Result.Success(items);

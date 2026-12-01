@@ -49,6 +49,7 @@
     }
     else
     {
+        <ListAutoRefresh Refresh="RefreshPendingLeaveAsync" />
         <div class="pd-scrollspy-layout">
 
             <!-- ── Scrollspy Nav ─────────────────────────────── -->
@@ -681,7 +682,6 @@
     private List<BirimTanim> _birimler = [];
     private List<DereceKademeDegisim> _dkDegisimler = [];
     private List<IzinDonem> _izinDonemleri = [];
-    private List<IzinTalep> _izinTalepler = [];
     private List<IzinHareket> _izinHareketler = [];
     private List<IzinTanim> _izinTanimlar = [];
     private List<TahsilTanim> _tahsilTanimlar = [];
@@ -724,7 +724,7 @@
     private readonly List<YasSatir> _yasSatirlar = [];
     private readonly List<BirimSatir> _birimSatirlar = [];
     private readonly List<AktifDonemSatir> _aktifDonemSatirlar = [];
-    private readonly List<TalepSatir> _bekleyenTalepSatirlar = [];
+    private List<BekleyenIzinSatiri> _bekleyenTalepSatirlar = [];
     private readonly List<PieItem> _kalanIzinGrupItems = [];
     private readonly List<KalanIzinPersonelSatir> _kalanIzinPersonelSatirlar = [];
     private readonly List<DkDegisimSatir> _buYilDkDegisim = [];
@@ -767,6 +767,17 @@
 
     public void Dispose() { }
 
+    private async Task RefreshPendingLeaveAsync(CancellationToken token)
+    {
+        if (_isLoading) return;
+        var rows = _bekleyenTalepSatirlar;
+        var result = await IzinTalepService.GetBekleyenTaleplerAsync(token);
+        if (token.IsCancellationRequested || _isLoading || rows != _bekleyenTalepSatirlar || result.IsFailure ||
+            rows.SequenceEqual(result.Value)) return;
+        _bekleyenTalepSatirlar = result.Value;
+        StateHasChanged();
+    }
+
     private async Task RefreshAsync()
     {
         _isLoading = true;
@@ -789,7 +800,7 @@
             var t3 = BirimTanimService.GetAllAsync();
             var t5 = DereceKademeDegisimService.GetDereceYukseltmeAsync();
             var t7 = IzinDonemService.GetAllAsync();
-            var t8 = IzinTalepService.GetAllAsync();
+            var t8 = IzinTalepService.GetBekleyenTaleplerAsync();
             var t9 = IzinHareketService.GetAllAsync();
             var t10 = IzinTanimService.GetAllAsync();
             var t12 = TahsilTanimService.GetAllAsync();
@@ -805,7 +816,7 @@
             _birimler = t3.Result.IsSuccess ? t3.Result.Value : new List<BirimTanim>();
             _dkDegisimler = t5.Result.IsSuccess ? t5.Result.Value : new List<DereceKademeDegisim>();
             _izinDonemleri = t7.Result.IsSuccess ? t7.Result.Value : new List<IzinDonem>();
-            _izinTalepler = t8.Result.IsSuccess ? t8.Result.Value : new List<IzinTalep>();
+            _bekleyenTalepSatirlar = t8.Result.IsSuccess ? t8.Result.Value : [];
             _izinHareketler = t9.Result.IsSuccess ? t9.Result.Value : new List<IzinHareket>();
             _izinTanimlar = t10.Result.IsSuccess ? t10.Result.Value : new List<IzinTanim>();
             _tahsilTanimlar = t12.Result.IsSuccess ? t12.Result.Value : new List<TahsilTanim>();
@@ -905,15 +916,6 @@
             var per = d.PersonelId.HasValue && personelDict.TryGetValue(d.PersonelId.Value, out var px) ? $"{px.Adi} {px.Soyadi}" : "–";
             var tip = d.IzinTipi.HasValue && izinTanimDict.TryGetValue(d.IzinTipi.Value, out var tAdi) ? tAdi : $"Tip {d.IzinTipi}";
             _aktifDonemSatirlar.Add(new(per, tip, d.IzinHakki ?? "–", d.KullanilanIzin ?? "–", d.KalanIzin ?? "–"));
-        }
-
-        // ── Bekleyen izin talepleri ──────────────────────────────
-        _bekleyenTalepSatirlar.Clear();
-        foreach (var t in _izinTalepler.Where(t => t.Aktif == true && t.OnayDurumu == null))
-        {
-            var per = t.PersonelId.HasValue && personelDict.TryGetValue(t.PersonelId.Value, out var px) ? $"{px.Adi} {px.Soyadi}" : "–";
-            var tip = t.IzinTipi.HasValue && izinTanimDict.TryGetValue(t.IzinTipi.Value, out var tAdi) ? tAdi : $"Tip {t.IzinTipi}";
-            _bekleyenTalepSatirlar.Add(new(per, tip, t.BaslangicTarihi, t.BitisTarihi, t.Sure ?? "–"));
         }
 
         // ── Kalan İzin Toplam dağılımı (Kadrolu personel) ──────────────────────
@@ -1067,7 +1069,6 @@
     private record YasSatir(string YasGrubu, int PersonelSayisi, decimal OrtYas);
     private record BirimSatir(string BirimAdi, int PersonelSayisi);
     private record AktifDonemSatir(string PersonelAdSoyad, string IzinTipiAdi, string? IzinHakki, string? KullanilanIzin, string? KalanIzin);
-    private record TalepSatir(string PersonelAdSoyad, string IzinTipiAdi, DateTime? Baslangic, DateTime? Bitis, string Sure);
     private record DkDegisimSatir(string PersonelAdSoyad, string Degisim, DateTime? DegisimTarihi, int? Derece, int? Kademe);
     private record PersonelSatir(string AdSoyad, string BirimAdi, string Unvan, DateTime? BaslamaTarihi);
     private record CalismaSuresiSatir(string Grup, int PersonelSayisi);

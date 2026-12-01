@@ -24,6 +24,7 @@
     }
     else
     {
+        <ListAutoRefresh Refresh="RefreshAsync" />
         <div class="card card-body mb-3">
             <div class="d-flex flex-wrap align-items-end gap-2">
                 <div class="ot-date-filter-field"><label class="form-label" for="ot-start">Başlangıç</label><input id="ot-start" type="date" class="form-control" @bind="_start" /></div>
@@ -222,13 +223,34 @@
     private async Task LoadAsync()
     {
         _busy = true;
+        var range = (Start: _start, End: _end);
         try
         {
-            var result = await Overtime.LoadAsync("hr", _start, _end);
-            if (result.IsSuccess) _workspace = result.Value;
+            var result = await Overtime.LoadAsync("hr", range.Start, range.End);
+            if (result.IsSuccess)
+            {
+                _appliedRange = range;
+                _workspace = result.Value;
+            }
             else ToastService.ShowError(result.Error.Message, 6000);
         }
         finally { _busy = false; }
+    }
+
+    private (DateTime Start, DateTime End) _appliedRange;
+    private bool CanRefresh => !_busy && _history is null && _finalizePeriod is null
+        && _reopenPeriod is null && _reopenDelivery is null;
+
+    private async Task RefreshAsync(CancellationToken token)
+    {
+        var workspace = _workspace;
+        if (workspace is null || !CanRefresh) return;
+        var result = await Overtime.LoadAsync("hr", _appliedRange.Start, _appliedRange.End, token);
+        if (token.IsCancellationRequested || !CanRefresh || workspace != _workspace || result.IsFailure) return;
+        workspace.Entries = result.Value.Entries;
+        workspace.Periods = result.Value.Periods;
+        workspace.Deliveries = result.Value.Deliveries;
+        StateHasChanged();
     }
 
     private async Task Act<T>(Func<Task<Result<T>>> operation, string message, ToastType type = ToastType.Success)

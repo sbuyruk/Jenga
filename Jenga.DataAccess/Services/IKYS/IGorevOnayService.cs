@@ -26,7 +26,8 @@ public interface IGorevOnayService
     Task<Result<List<TaskApprovalListItem>>> GetTaskApprovalListAsync(
         int? currentPersonelId,
         bool authorizedUnitView,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        int? limit = null);
 
     Task<Result<List<TaskApprovalListItem>>> GetTaskApprovalReportItemsAsync(
         IReadOnlyCollection<int> gorevOnayIds,

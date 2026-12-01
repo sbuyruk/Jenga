@@ -23,12 +23,28 @@
         }
         else
         {
-            <OvertimeManagerTable Entries="_entries" @bind-IsBusy="_busy" OnReviewed="LoadAsync" />
+            <OvertimeManagerTable @ref="_managerTable" Entries="_entries" @bind-IsBusy="_busy" OnReviewed="LoadAsync" />
         }
     </section>
 }
 
+<ListAutoRefresh Refresh="RefreshAsync" />
+
 @code {
+    private OvertimeManagerTable? _managerTable;
+    private bool CanRefresh => !_loading && !_busy && _managerTable?.HasOpenDialog != true;
+
+    private async Task RefreshAsync(CancellationToken token)
+    {
+        if (!CanRefresh) return;
+        var entries = _entries;
+        var result = await Overtime.GetPendingReviewsAsync(token);
+        if (token.IsCancellationRequested || !CanRefresh || entries != _entries || result.IsFailure) return;
+        (_isManager, _entries) = result.Value;
+        _error = null;
+        StateHasChanged();
+    }
+
     private List<OvertimeEntry> _entries = [];
     private bool _isManager;
     private bool _loading;

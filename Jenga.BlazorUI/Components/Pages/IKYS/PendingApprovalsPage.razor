@@ -36,6 +36,7 @@
     }
     else
     {
+        <ListAutoRefresh Refresh="RefreshAsync" />
         @if (!string.IsNullOrEmpty(_successMessage))
         {
             <div class="alert alert-success alert-dismissible fade show" role="alert">
@@ -259,6 +260,26 @@
     private bool _interactiveReady;
     private string? _loadedAuth;
 
+    private bool CanRefresh => !_isLoading && !_isBusy && _detailItem is null && _approveItem is null && _rejectItem is null;
+
+    private async Task RefreshAsync(CancellationToken token)
+    {
+        if (!CanRefresh) return;
+        var items = _items;
+        var result = await GorevOnayService.GetPendingApprovalsAsync(_managerPersonelId, _isAuthorizedIkysView, token);
+        if (token.IsCancellationRequested || !CanRefresh || items != _items || result.IsFailure) return;
+        ApplyOverview(result.Value);
+        StateHasChanged();
+    }
+
+    private void ApplyOverview(PendingApprovalsOverview overview)
+    {
+        _items = overview.ReviewItems;
+        _pendingTasks = overview.PendingTasks;
+        _recentApprovedTasks = overview.RecentApprovedTasks;
+        _noManagerUnits = !overview.HasManagerUnits;
+    }
+
     protected override async Task OnParametersSetAsync()
     {
         if (_interactiveReady && !string.Equals(_loadedAuth, Auth, StringComparison.Ordinal))
@@ -309,10 +330,7 @@
                 return;
             }
 
-            _items = result.Value.ReviewItems;
-            _pendingTasks = result.Value.PendingTasks;
-            _recentApprovedTasks = result.Value.RecentApprovedTasks;
-            _noManagerUnits = !result.Value.HasManagerUnits;
+            ApplyOverview(result.Value);
         }
         catch (Exception ex)
         {

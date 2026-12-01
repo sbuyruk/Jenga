@@ -20,6 +20,7 @@
     private OvertimeEntryStatus _decision;
     private OvertimeEntry? _historyEntry;
     private List<OvertimeEvent>? _history;
+    public bool HasOpenDialog => _reviewEntry is not null || _history is not null;
 
     private void OpenReview(OvertimeEntry entry, OvertimeEntryStatus decision)
     {

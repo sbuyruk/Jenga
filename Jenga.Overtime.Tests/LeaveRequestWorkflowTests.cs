@@ -19,6 +19,28 @@ public sealed class LeaveRequestWorkflowTests
     private static readonly DateTime Friday = new(2026, 11, 13);
     private static readonly DateTime EntitlementStart = new(2018, 3, 1);
 
+    [Fact]
+    public async Task DashboardShowsOnlyActiveUnpostedLeaveAwaitingActionIncludingLegacyRows()
+    {
+        await using var data = await TestData.CreateAsync();
+        await using var db = data.CreateDbContext();
+        IzinTalep RequestRow(Status? status, bool active, string label) => new()
+        {
+            PersonelId = 2, IzinTipi = (int)LeaveType.Paid, OnayDurumu = status, Aktif = active, Sure = label
+        };
+        db.IzinTalep_Table.AddRange(Enum.GetValues<Status>().Select(status => RequestRow(status, true, status.ToString())));
+        var posted = RequestRow(null, true, "posted");
+        db.IzinTalep_Table.AddRange(posted, RequestRow(null, true, "legacy"), RequestRow(Status.IslemBekliyor, false, "inactive"));
+        await db.SaveChangesAsync();
+        db.IzinHareket_Table.Add(new IzinHareket { IzinTalepId = posted.Id, PersonelId = 2 });
+        await db.SaveChangesAsync();
+
+        var service = new IzinTalepService(data, NullLogService.Instance);
+        var rows = Success(await service.GetBekleyenTaleplerAsync());
+        Assert.Equal(new[] { "legacy", "DilekceBekleniyor", "KontrolEdildi", "IslemBekliyor" }, rows.Select(row => row.Sure));
+        Assert.All(rows, row => Assert.Equal("Personel employee", row.PersonelAdSoyad));
+    }
+
     [Theory]
     [InlineData(LeaveType.Paternity)]
     [InlineData(LeaveType.Marriage)]
