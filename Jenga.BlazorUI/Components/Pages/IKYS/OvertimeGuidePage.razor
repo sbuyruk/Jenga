@@ -107,10 +107,18 @@
             <li><strong>Tarih Aralığı</strong> düğmesinden başlangıç ve bitiş tarihlerini seçin, ardından <strong>Listeyi Göster</strong> düğmesine basın. Liste varsayılan olarak geçen ayın ilk gününden gelecek ayın son gününe kadar olan kayıtları kapsar.</li>
             <li>Tabloda arama yapabilir, <strong>Personel</strong>, <strong>Tarih</strong> ve <strong>Durum</strong> başlıklarına tıklayarak sıralayabilir, listeyi kopyalayabilir veya Excel’e aktarabilirsiniz. <strong>Yenile</strong> düğmesi güncel durumları getirir.</li>
             <li><strong>Taslak</strong> kaydı <strong>Düzenle</strong> ile açın. Kayıt <strong>Yönetici onayında</strong> ise değişiklik için önce <strong>Geri Çek</strong> düğmesine basın.</li>
-            <li>Kendi taslağınızı veya geri çektiğiniz kaydı kaldırmak için <strong>Mesailerim</strong> ekranında <strong>Sil</strong> düğmesine basıp silmeyi onaylayın.</li>
             <li>Yönetici düzeltme istediyse kayıttaki gerekçeyi okuyun, <strong>Düzenle</strong> ile değişikliği yapın ve <strong>Yöneticiye Gönder</strong> düğmesine basın. Ret veya düzeltme kararının ayrıntıları için <strong>İşlemler</strong> penceresini açın.</li>
             <li>Aynı kişi ve gün için mevcut kayıt varsa ek saatleri o kayda ekleyin. Kayıt onaylandıysa yöneticinizden düzeltme isteyin. Çizelgeye alınmış kayıt için İK’ya başvurun.</li>
         </ul>
+
+        <h3 id="taslak-silme">Taslak mesai kaydını silme</h3>
+        <p><strong>Mesailerim</strong> ekranında yalnızca kendinize ait, çizelgeye alınmamış taslakları silebilirsiniz.</p>
+        <ol>
+            <li>Silmek istediğiniz kaydı bulun. Durumu <strong>Yönetici onayında</strong> ise önce <strong>Geri Çek</strong> düğmesine basın. Kayıt <strong>Taslak</strong> durumuna döner.</li>
+            <li>Taslak satırındaki <strong>Sil</strong> düğmesine basın. Açılan onay penceresinde mesai tarihini kontrol edin.</li>
+            <li>Kaydı kalıcı olarak silmek için <strong>Sil</strong>, kaydı koruyup pencereyi kapatmak için <strong>Vazgeç</strong> düğmesine basın.</li>
+        </ol>
+        <p>Birim çizelgesi imzaya çıkarılmışsa veya dönem kesinleşmişse değişiklik için İK’ya başvurun.</p>
     </section>
 
     <section id="baskasi" class="ot-guide-section">
@@ -254,7 +262,7 @@
     };
     private static readonly (string Id, string Label)[] Topics =
     [
-        ("personel", "Personel"), ("baskasi", "Başkası adına mesai"), ("amir", "Yönetici"),
+        ("personel", "Personel"), ("taslak-silme", "Taslak silme"), ("baskasi", "Başkası adına mesai"), ("amir", "Yönetici"),
         ("cikti", "Çizelge ve PDF"), ("ik", "İK"), ("hesap", "Hesaplama kuralları"), ("sorunlar", "Sık karşılaşılan durumlar")
     ];
 }
