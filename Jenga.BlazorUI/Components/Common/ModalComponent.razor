@@ -1,17 +1,24 @@
 ﻿@rendermode InteractiveServer
 @using Jenga.BlazorUI.Services.Common
+@implements IDisposable
 @inject IModalService ModalService
 
 @if (IsVisible)
 {
     <div class="modal-backdrop"></div>
 
-    <div class="modal" tabindex="-1">
+    <div class="modal" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="jenga-modal-title" @onkeydown="HandleKeyDown">
         <div class="modal-dialog @(Request?.DialogClass ?? "modal-xl modal-xxl-custom")">
-            <div class="modal-content">
+            <div class="modal-content @(IsDeleteConfirmation ? "shadow-lg" : "")">
                 <div class="modal-header">
-                    <h5 class="modal-title">@Request?.Title</h5>
-                    <button type="button" class="btn-close" aria-label="Close" @onclick="Cancel"></button>
+                    <h5 id="jenga-modal-title" class="modal-title">
+                        @if (IsDeleteConfirmation)
+                        {
+                            <i class="bi bi-trash text-danger me-2" aria-hidden="true"></i>
+                        }
+                        @Request?.Title
+                    </h5>
+                    <button type="button" class="btn-close" aria-label="Kapat" @onclick="Cancel"></button>
                 </div>
                 <div class="modal-body">
                     @if (Request?.Content != null)
@@ -25,7 +32,12 @@
                 </div>
                 <div class="modal-footer">
                     <div class="modal-actions">
-                        @if (Request?.ShowConfirmationButtons == true && Request?.OnResult != null)
+                        @if (IsDeleteConfirmation)
+                        {
+                            <button type="button" class="btn btn-outline-secondary" @ref="_cancelButton" @onclick="Cancel">Vazgeç</button>
+                            <button type="button" class="btn btn-danger" @onclick="ConfirmDelete">Sil</button>
+                        }
+                        else if (Request?.ShowConfirmationButtons == true && Request?.OnResult != null)
                         {
                             <button class="btn btn-success" @onclick="Confirm">Evet</button>
                             <button class="btn btn-danger" @onclick="Cancel">Hayır</button>
@@ -44,6 +56,9 @@
 @code {
     private ModalRequest? Request;
     private bool IsVisible;
+    private bool IsDeleteConfirmation => Request?.OnDeleteConfirmed.HasDelegate == true;
+    private ElementReference _cancelButton;
+    private bool _focusCancel;
 
     protected override void OnInitialized()
     {
@@ -54,8 +69,31 @@
     {
         Request = request;
         IsVisible = true;
+        _focusCancel = IsDeleteConfirmation;
         StateHasChanged();
         return Task.CompletedTask;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_focusCancel && IsDeleteConfirmation)
+        {
+            _focusCancel = false;
+            await _cancelButton.FocusAsync();
+        }
+    }
+
+    private void HandleKeyDown(KeyboardEventArgs args)
+    {
+        if (IsDeleteConfirmation && args.Key == "Escape") Cancel();
+    }
+
+    private async Task ConfirmDelete()
+    {
+        if (Request is null) return;
+        var callback = Request.OnDeleteConfirmed;
+        Close();
+        await callback.InvokeAsync();
     }
 
     private void Confirm()

@@ -1,13 +1,14 @@
 @page "/ikys/overtime"
 @rendermode InteractiveServer
 @using Jenga.BlazorUI.Components.Common
+@using Jenga.BlazorUI.Services.Common
 @using Jenga.DataAccess.Services.IKYS
 @using Jenga.Models.IKYS
 @using Jenga.Utility.Results
 @inject IOvertimeService Overtime
 @inject IToastService ToastService
 @inject NavigationManager Navigation
-@inject IJSRuntime JS
+@inject IModalService ModalService
 
 <PageTitle>@(_scope == "hr" ? "Fazla Mesai" : "Mesailerim")</PageTitle>
 <div class="overtime-page">
@@ -239,11 +240,17 @@
     }
     private Task Withdraw(OvertimeEntry entry)
         => Act(() => Overtime.WithdrawAsync(entry.Id, entry.Version), "Kayıt taslağa alındı.");
-    private async Task DeleteDraft(OvertimeEntry entry)
+    private Task DeleteDraft(OvertimeEntry entry)
     {
-        if (_busy || _scope != "mine") return;
-        if (await JS.InvokeAsync<bool>("confirm", $"{entry.WorkDate:dd.MM.yyyy} tarihli taslak fazla mesai kaydınızı kalıcı olarak silmek istiyor musunuz?"))
-            await Act(() => Overtime.DeleteDraftAsync(entry.Id, entry.Version), "Taslak fazla mesai kaydı silindi.");
+        if (_busy || _scope != "mine") return Task.CompletedTask;
+        return ModalService.Show(new ModalRequest
+        {
+            Title = "Taslak fazla mesai kaydı silinsin mi?",
+            Message = $"{entry.WorkDate:dd.MM.yyyy} tarihli fazla mesai kaydınız kalıcı olarak silinecek.",
+            DialogClass = "modal-dialog-centered",
+            OnDeleteConfirmed = EventCallback.Factory.Create(this,
+                () => Act(() => Overtime.DeleteDraftAsync(entry.Id, entry.Version), "Taslak fazla mesai kaydı silindi."))
+        });
     }
     private async Task Issue(OvertimeDelivery delivery)
     {
