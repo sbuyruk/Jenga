@@ -20,7 +20,7 @@
         <td>@item.AdiSoyadi</td>
         <td>@item.BaslangicTarihi?.ToString("dd.MM.yyyy HH:mm")</td>
         <td>@item.BitisTarihi?.ToString("dd.MM.yyyy HH:mm")</td>
-        <td>@item.GorevinSebebi</td>
+        <td>@TaskApprovalReason.ToPlainText(item.GorevinSebebi)</td>
         <td>@item.GorevinYeri</td>
         <td>@item.UlasimAraci</td>
         <td>@item.Transfer</td>

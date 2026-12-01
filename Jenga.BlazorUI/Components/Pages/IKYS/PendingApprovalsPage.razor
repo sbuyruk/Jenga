@@ -18,10 +18,6 @@
         <i class="bi bi-clock-history me-2"></i>Bekleyen İşlemler
     </h3>
 
-    <PermissionGuard Module="ModuleName.IKYS" Operation="Operation.Manage" HideWhenUnauthorized="true">
-        <a class="btn btn-outline-secondary mb-3" href="/ikys/leave-requests/manage">İzin Talepleri</a>
-    </PermissionGuard>
-
     @if (_isLoading)
     {
         <JengaLoading Message="Veriler yükleniyor…" />
@@ -94,7 +90,7 @@
                         <td>@item.AdiSoyadi</td>
                         <td>@item.BaslangicTarihi?.ToString("dd.MM.yyyy")</td>
                         <td>@item.BitisTarihi?.ToString("dd.MM.yyyy")</td>
-                        <td>@item.GorevinSebebi</td>
+                        <td>@TaskApprovalReason.ToPlainText(item.GorevinSebebi)</td>
                         <td>@item.GorevinYeri</td>
                         <td>@item.UlasimAraci</td>
                         <td>@item.Transfer</td>
@@ -135,6 +131,10 @@
         @if (_managerPersonelId.HasValue)
         {
             <PendingOvertimeApprovals />
+        }
+        else
+        {
+            <div class="alert alert-info">Personel kaydınız bulunmadığı için fazla mesai onayları listelenemiyor.</div>
         }
         @if (_pendingTasks.Count > 0)
         {

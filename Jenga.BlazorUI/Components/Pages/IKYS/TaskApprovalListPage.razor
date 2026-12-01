@@ -96,7 +96,7 @@
                             </td>
                         }
                         <td>@item.FullName</td>
-                        <td>@item.Reason</td>
+                        <td>@TaskApprovalReason.ToPlainText(item.Reason)</td>
                         <td>@item.StartDate?.ToString("dd.MM.yyyy HH:mm")</td>
                         <td>@item.EndDate?.ToString("dd.MM.yyyy HH:mm")</td>
                         <td>@item.Destination</td>
@@ -141,7 +141,7 @@
     private const string PersonalPath = "/ikys/task-approvals/personal";
     private static readonly string[] TableExportHeaders = ["Adı Soyadı", "Görevin Sebebi", "Gidiş Tarihi", "Dönüş Tarihi", "Görevin Yeri", "Amir Onayı", "Ret Gerekçesi"];
     private IReadOnlyList<object?> BuildExportRow(TaskApprovalListItem r) =>
-        [r.FullName, r.Reason, r.StartDate?.ToString("dd.MM.yyyy HH:mm"), r.EndDate?.ToString("dd.MM.yyyy HH:mm"), r.Destination, r.ManagerApprovalDisplay, r.IsRejected ? r.RejectionNote : null];
+        [r.FullName, TaskApprovalReason.ToPlainText(r.Reason), r.StartDate?.ToString("dd.MM.yyyy HH:mm"), r.EndDate?.ToString("dd.MM.yyyy HH:mm"), r.Destination, r.ManagerApprovalDisplay, r.IsRejected ? r.RejectionNote : null];
 
     [SupplyParameterFromQuery(Name = "Auth")] public string? Auth { get; set; }
     [SupplyParameterFromQuery(Name = "SecilenId")] public int? SelectedTaskApprovalId { get; set; }

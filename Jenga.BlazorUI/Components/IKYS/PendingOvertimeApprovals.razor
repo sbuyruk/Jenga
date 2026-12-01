@@ -2,31 +2,28 @@
 @using Jenga.Models.IKYS
 @inject IOvertimeService Overtime
 
-@if (_loading || _error is not null || _isManager)
-{
-    <section class="mt-4">
-        <h4 class="h5">Onay Bekleyen Fazla Mesai İşlemleri</h4>
-        @if (_loading)
-        {
-            <JengaLoading Message="Fazla mesai kayıtları yükleniyor…" />
-        }
-        else if (_error is not null)
-        {
-            <div class="alert alert-danger" role="alert">
-                @_error
-                <button class="btn btn-sm btn-outline-danger" @onclick="LoadAsync">Tekrar Dene</button>
-            </div>
-        }
-        else if (_entries.Count == 0)
-        {
-            <div class="text-center text-muted py-4">Onay bekleyen fazla mesai kaydı bulunamadı.</div>
-        }
-        else
-        {
-            <OvertimeManagerTable @ref="_managerTable" Entries="_entries" @bind-IsBusy="_busy" OnReviewed="LoadAsync" />
-        }
-    </section>
-}
+<section class="mt-4">
+    <h4 class="h5">Onay Bekleyen Fazla Mesai İşlemleri</h4>
+    @if (_loading)
+    {
+        <JengaLoading Message="Fazla mesai kayıtları yükleniyor…" />
+    }
+    else if (_error is not null)
+    {
+        <div class="alert alert-danger" role="alert">
+            @_error
+            <button class="btn btn-sm btn-outline-danger" @onclick="LoadAsync">Tekrar Dene</button>
+        </div>
+    }
+    else if (_entries.Count == 0)
+    {
+        <div class="alert alert-info">Onayınızı bekleyen fazla mesai kaydı bulunmuyor.</div>
+    }
+    else
+    {
+        <OvertimeManagerTable @ref="_managerTable" Entries="_entries" @bind-IsBusy="_busy" OnReviewed="LoadAsync" />
+    }
+</section>
 
 <ListAutoRefresh Refresh="RefreshAsync" />
 
@@ -40,13 +37,12 @@
         var entries = _entries;
         var result = await Overtime.GetPendingReviewsAsync(token);
         if (token.IsCancellationRequested || !CanRefresh || entries != _entries || result.IsFailure) return;
-        (_isManager, _entries) = result.Value;
+        _entries = result.Value.Entries;
         _error = null;
         StateHasChanged();
     }
 
     private List<OvertimeEntry> _entries = [];
-    private bool _isManager;
     private bool _loading;
     private bool _busy;
     private string? _error;
@@ -60,6 +56,6 @@
         _loading = false;
         _error = result.IsSuccess ? null : result.Error.Message;
         if (result.IsSuccess)
-            (_isManager, _entries) = result.Value;
+            _entries = result.Value.Entries;
     }
 }

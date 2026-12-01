@@ -4,6 +4,7 @@ using Jenga.BlazorUI.Components.IKYS;
 using Jenga.BlazorUI.Services.Common;
 using Jenga.DataAccess.Services.IKYS;
 using Jenga.Models.Enums;
+using Jenga.Models.IKYS;
 using Jenga.Utility.Results;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -69,6 +70,27 @@ public class PendingApprovalsAlertTests
             Assert.Contains("href=\"/ikys/pending-approvals\"", html);
             Assert.Contains("Bekleyen İşlemlere Git", html);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EmptyOvertimeQueueIsVisibleRegardlessOfManagerRole(bool isManager)
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton(Stub<IOvertimeService>((method, _) =>
+        {
+            Assert.Equal(nameof(IOvertimeService.GetPendingReviewsAsync), method);
+            return Task.FromResult(Result.Success((isManager, new List<OvertimeEntry>())));
+        }));
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        var html = await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var root = await renderer.RenderComponentAsync<PendingOvertimeApprovals>();
+            return WebUtility.HtmlDecode(root.ToHtmlString());
+        });
+        Assert.Contains("Onayınızı bekleyen fazla mesai kaydı bulunmuyor.", html);
     }
 
     private static T Stub<T>(Func<string, object?[]?, object?> handler) where T : class

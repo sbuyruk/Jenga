@@ -34,7 +34,7 @@ public static class PendingApprovalExport
         item.AdiSoyadi,
         item.BaslangicTarihi?.ToString(dateFormat, CultureInfo.InvariantCulture),
         item.BitisTarihi?.ToString(dateFormat, CultureInfo.InvariantCulture),
-        item.GorevinSebebi, item.GorevinYeri, item.UlasimAraci,
+        TaskApprovalReason.ToPlainText(item.GorevinSebebi), item.GorevinYeri, item.UlasimAraci,
         item.Transfer, item.Konaklama, item.Aciklama
     ];
 }

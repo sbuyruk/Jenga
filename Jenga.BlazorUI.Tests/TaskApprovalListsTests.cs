@@ -137,6 +137,7 @@ public sealed class TaskApprovalListsTests
         });
         Assert.Contains("Ödendi", html);
         Assert.Contains("Ret gerekçesi", html);
+        Assert.Contains(">Mersin Bölge Temsilciliğinde bakım & kontrol yapılacaktır.</td>", html);
         if (personal)
         {
             Assert.Contains("Kişisel Görev Onay Listesi", html);
@@ -192,7 +193,7 @@ public sealed class TaskApprovalListsTests
             Set(this, "_items", new List<TaskApprovalListItem>
             {
                 new() { TaskApprovalId = 1, FullName = "Bekleyen", Reason = "<script>zararli</script>", PaymentStatus = false, ManagerApprovalValue = 0, EndDate = now },
-                new() { TaskApprovalId = 2, FullName = "Onaylı", PaymentStatus = false, ManagerApprovalValue = 1, EndDate = now },
+                new() { TaskApprovalId = 2, FullName = "Onaylı", Reason = """<p><span style="color: rgb(0, 0, 0);">Mersin&nbsp;Bölge Temsilciliğinde</span><br>bakım &amp; kontrol yapılacaktır.</p>""", PaymentStatus = false, ManagerApprovalValue = 1, EndDate = now },
                 new() { TaskApprovalId = 3, FullName = "Ödenmiş", PaymentStatus = true, IsPaid = true, ManagerApprovalValue = 3, EndDate = now },
                 new() { TaskApprovalId = 4, FullName = "Reddedilmiş", PaymentStatus = false, ManagerApprovalValue = 2, RejectionNote = "Ret gerekçesi", EndDate = now },
                 new() { TaskApprovalId = 5, FullName = "Süresi geçmiş", PaymentStatus = false, ManagerApprovalValue = 3, EndDate = now.AddDays(-15) }

@@ -23,7 +23,7 @@ public sealed class PendingApprovalExportTests
         {
             GorevOnayId = 100 + i, PersonelId = 200 + i, AdiSoyadi = $"Personel {i}",
             BaslangicTarihi = new(2026, 11, 15, 9, 30, 0), BitisTarihi = new(2026, 11, 16, 18, 15, 0),
-            Sure = "1,5", GorevinSebebi = "Görev sebebi", GorevinYeri = "Ankara", UlasimAraci = "Uçak",
+            Sure = "1,5", GorevinSebebi = "<p><span>Görev&nbsp;sebebi</span></p>", GorevinYeri = "Ankara", UlasimAraci = "Uçak",
             Transfer = "Transfer bilgisi", Konaklama = "Otel", Aciklama = "Görev açıklaması",
             AmirOnayi = 2, OnayRedAciklama = "Ret gerekçesi"
         }).ToList();

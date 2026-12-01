@@ -631,16 +631,9 @@ else
     private static string LeaveSummaryText(int? value, string suffix)
         => value.HasValue ? $"{value.Value} {suffix}" : "Veri yok";
 
-    private static string ToPlainText(string value)
-    {
-        var text = System.Text.RegularExpressions.Regex.Replace(value, "<[^>]*>", " ");
-        text = System.Net.WebUtility.HtmlDecode(text);
-        return System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ").Trim();
-    }
-
     private static string GetTaskApprovalTitle(string? reason)
     {
-        var title = string.IsNullOrWhiteSpace(reason) ? string.Empty : ToPlainText(reason);
+        var title = TaskApprovalReason.ToPlainText(reason);
         return string.IsNullOrWhiteSpace(title) ? "Görev onayı" : title;
     }
 
