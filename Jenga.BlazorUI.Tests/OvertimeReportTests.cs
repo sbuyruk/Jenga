@@ -16,6 +16,37 @@ namespace Jenga.BlazorUI.Tests;
 
 public sealed class OvertimeReportTests
 {
+    [Fact]
+    public async Task HrPeriodTablesAndCollectionCardsRenderWhenDateFilterChanges()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton<IJSRuntime, TestJs>();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new TestRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var page = new OvertimeHrPage();
+            var workspace = new OvertimeWorkspace();
+            typeof(OvertimeHrPage).GetField("_workspace", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(page, workspace);
+            var root = renderer.BeginRenderingComponent(page, ParameterView.Empty);
+            await root.QuiescenceTask;
+
+            var start = new DateTime(2026, 11, 2);
+            workspace.Periods.Add(new() { Id = 1, Name = "First period", StartDate = start, EndDate = start.AddDays(6) });
+            workspace.Periods.Add(new() { Id = 2, Name = "Second period", StartDate = start.AddDays(7), EndDate = start.AddDays(13) });
+            await page.SetParametersAsync(ParameterView.Empty);
+            var html = root.ToHtmlString();
+            Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(html, "First period").Count);
+            Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(html, "Second period").Count);
+
+            workspace.Periods.RemoveAt(0);
+            await page.SetParametersAsync(ParameterView.Empty);
+            html = root.ToHtmlString();
+            Assert.DoesNotContain("First period", html);
+            Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(html, "Second period").Count);
+        });
+    }
+
     [Theory]
     [InlineData(1, "Kadrolu Test", "1:30")]
     [InlineData(2, "Harici Test", "3:30")]

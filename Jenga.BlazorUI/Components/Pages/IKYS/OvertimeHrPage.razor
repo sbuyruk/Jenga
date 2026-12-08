@@ -85,7 +85,7 @@
             period.StartDate <= entry.WorkDate && entry.WorkDate <= period.EndDate));
         @foreach (var period in _workspace.Periods)
         {
-            <section @key="period.Id">
+            <section @key='($"entries-{period.Id}")'>
                 <h6>@period.Name <span class="text-muted">(@period.StartDate.ToString("dd.MM.yyyy") – @period.EndDate.ToString("dd.MM.yyyy"))</span></h6>
                 <OvertimeEntryTable Entries="entriesByPeriod[period].ToList()" GroupByMonth="false" IsBusy="_busy" OnHistory="ShowHistory" />
             </section>
@@ -100,7 +100,7 @@
         @if (_workspace.Periods.Count == 0) { <p class="text-muted">Seçilen tarihlerde dönem bulunmuyor.</p> }
         @foreach (var period in _workspace.Periods)
         {
-            <section class="card my-3" @key="period.Id">
+            <section class="card my-3" @key='($"collection-{period.Id}")'>
                 <div class="card-header d-flex flex-wrap justify-content-between gap-2">
                     <strong>@period.Name <span class="small text-muted">#@period.Id</span></strong><span class="badge bg-secondary">@period.Status.Label()</span>
                 </div>
