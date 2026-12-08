@@ -193,6 +193,7 @@
                      BÖLÜM 2 – TAHSİL DURUMU
                 ════════════════════════════════════════════════ -->
                 <section id="tahsil-durumu" class="pd-section">
+                    @{ var tahsilToplami = _tahsilSatirlar.Sum(t => t.PersonelSayisi); }
                     <div class="section-label">Tahsil Durumu</div>
                     <div class="d-flex flex-wrap gap-3 justify-content-center align-items-start mb-3">
                         <div class="pd-chart-container">
@@ -200,7 +201,7 @@
                                           Items="_tahsilDagilimItems"
                                           LabelSelector="@(p => p.Label)"
                                           ValueSelector="@(p => p.Value)"
-                                          Title="Çalışanların Tahsil Seviyesi Dağılımı"
+                                          Title="Kadrolu Çalışanların Tahsil Seviyesi Dağılımı"
                                           SeriesName="Personel"
                                           Type="GenericChart<PieItem>.GenericChartType.Donut"
                                           Height="100%"
@@ -226,7 +227,7 @@
                                                 <td class="fw-medium">@t.TahsilAdi</td>
                                                 <td class="text-end">@t.PersonelSayisi</td>
                                                 <td class="text-end text-muted">
-                                                    @(_toplamPersonel > 0 ? $"%{(t.PersonelSayisi * 100m / _toplamPersonel):N1}" : "–")
+                                                    @($"%{(t.PersonelSayisi * 100m / tahsilToplami):N1}")
                                                 </td>
                                             </tr>
                                         }
@@ -234,8 +235,8 @@
                                     <tfoot class="table-secondary fw-bold">
                                         <tr>
                                             <td>Toplam</td>
-                                            <td class="text-end">@_tahsilSatirlar.Sum(t => t.PersonelSayisi)</td>
-                                            <td class="text-end">%100</td>
+                                            <td class="text-end">@tahsilToplami</td>
+                                            <td class="text-end">@(tahsilToplami > 0 ? "%100" : "–")</td>
                                         </tr>
                                     </tfoot>
                                 </table>
@@ -306,7 +307,7 @@
                                                     <td>Toplam</td>
                                                     <td class="text-end">@_yasSatirlar.Sum(y => y.PersonelSayisi)</td>
                                                     <td class="text-end">–</td>
-                                                    <td class="text-end">%100</td>
+                                                    <td class="text-end">@(_yasSatirlar.Count > 0 ? "%100" : "–")</td>
                                                 </tr>
                                             </tfoot>
                                         </table>
@@ -820,7 +821,13 @@
             _izinHareketler = t9.Result.IsSuccess ? t9.Result.Value : new List<IzinHareket>();
             _izinTanimlar = t10.Result.IsSuccess ? t10.Result.Value : new List<IzinTanim>();
             _tahsilTanimlar = t12.Result.IsSuccess ? t12.Result.Value : new List<TahsilTanim>();
-            _kimlikler = t13.Result.IsSuccess ? t13.Result.Value : new List<Kimlik>();
+            if (t13.Result.IsFailure)
+            {
+                _loadFailed = true;
+                _loadError = t13.Result.Error.Message;
+                return;
+            }
+            _kimlikler = t13.Result.Value;
 
             BuildMetrics();
         }

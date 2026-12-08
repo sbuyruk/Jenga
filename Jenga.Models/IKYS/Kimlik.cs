@@ -11,9 +11,9 @@ public class Kimlik : BaseModel
     [DisplayName("TC Kimlik No")]
     public long? TCKimlikNo { get; set; }
     [DisplayName("Baba Adi")]
-    public string BabaAdi { get; set; }
+    public string? BabaAdi { get; set; }
     [DisplayName("Anne Adi")]
-    public string AnneAdi { get; set; }
+    public string? AnneAdi { get; set; }
     [DisplayName("Dogum Yeri")]
     public string? DogumYeri { get; set; }
     [DisplayName("Dogum Tarihi")]
@@ -23,11 +23,11 @@ public class Kimlik : BaseModel
     [DisplayName("Evlilik Tarihi")]
     public DateTime? EvlilikTar { get; set; }
     [DisplayName("Cinsiyet")]
-    public string Cinsiyet { get; set; }
+    public string? Cinsiyet { get; set; }
     [DisplayName("EskiSoyadi")]
-    public string EskiSoyadi { get; set; }
+    public string? EskiSoyadi { get; set; }
     [DisplayName("KanGrubu")]
-    public string KanGrubu { get; set; }
+    public string? KanGrubu { get; set; }
     [DisplayName("Dogumgünü Kutlama")]
     public bool? DogumGunuKutlama { get; set; }
     [DisplayName("Evlilik Kutlama")]

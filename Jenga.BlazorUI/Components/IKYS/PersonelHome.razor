@@ -142,15 +142,6 @@ else
                     <strong>@LeaveSummaryText(LeaveTotalRemainingDays, "gün")</strong>
                 </div>
 
-                <div class="leave-progress">
-                    <div class="leave-progress__label">
-                        <small>Kullanım oranı</small>
-                        <strong>@(LeaveUsagePercent.HasValue ? $"{LeaveUsagePercent}%" : "Veri yok")</strong>
-                    </div>
-                    <div class="progress-bar">
-                        <span style="width:@(LeaveUsagePercent ?? 0)%;"></span>
-                    </div>
-                </div>
             </div>
             }
         </article>
@@ -287,7 +278,6 @@ else
     private int? LeaveRemainingDays { get; set; }
     private int? LeavePreviousYearsRemainingDays { get; set; }
     private int? LeaveTotalRemainingDays { get; set; }
-    private int? LeaveUsagePercent { get; set; }
 
     private List<LeaveRequestItem> _leaveRequests = [];
     private List<TaskApprovalItem> _taskApprovals = [];
@@ -556,9 +546,6 @@ else
             LeaveRemainingDays = remaining ?? (LeaveTotalDays.HasValue && used.HasValue
                 ? Math.Max(0, LeaveTotalDays.Value - used.Value)
                 : null);
-            LeaveUsagePercent = LeaveTotalDays > 0 && LeaveUsedDays.HasValue
-                ? Math.Clamp((LeaveUsedDays.Value * 100) / LeaveTotalDays.Value, 0, 100)
-                : null;
             LeaveTotalRemainingDays = LeaveRemainingDays.HasValue && LeavePreviousYearsRemainingDays.HasValue
                 ? LeaveRemainingDays.Value + LeavePreviousYearsRemainingDays.Value
                 : LeaveRemainingDays ?? LeavePreviousYearsRemainingDays;
@@ -569,7 +556,6 @@ else
             LeaveUsedDays = 0;
             LeaveRemainingDays = 0;
             LeaveTotalRemainingDays = LeavePreviousYearsRemainingDays;
-            LeaveUsagePercent = 0;
         }
 
         var leaveRequests = await db.IzinTalep_Table
