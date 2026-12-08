@@ -992,6 +992,31 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
     }
 
     [Theory]
+    [InlineData(719, 780, 0)]
+    [InlineData(720, 781, 0)]
+    [InlineData(720, 780, 60)]
+    [InlineData(735, 760, 25)]
+    public async Task OrdinaryWeekdayCountsOnlyWorkWithinLunchBreak(int startMinute, int endMinute, int expectedMinutes)
+    {
+        await Reset(45);
+        var input = Input(Monday);
+        input.Intervals = [new() { Start = TimeOnly.MinValue.AddMinutes(startMinute), End = TimeOnly.MinValue.AddMinutes(endMinute) }];
+        var saved = await Service("worker").SaveEntryAsync(input);
+        if (expectedMinutes == 0)
+        {
+            Assert.False(saved.IsSuccess);
+            Assert.Contains("12:00–13:00", saved.Error.Message);
+            return;
+        }
+        Success(saved);
+        var entry = await Entry();
+        Success(await Service("manager").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
+        var hr = Service("hr", true);
+        var periodId = Success(await hr.CreatePeriodAsync("Öğle arası", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        Assert.Equal(expectedMinutes, Assert.Single(Success(await hr.GetReportAsync(periodId, null, null)).Results).RawMinutes);
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(false, true)]
@@ -1031,11 +1056,13 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
     }
 
     [Theory]
-    [InlineData(779, false, false)]
+    [InlineData(719, false, false)]
+    [InlineData(720, true, false)]
+    [InlineData(779, true, false)]
     [InlineData(780, true, false)]
     [InlineData(781, true, false)]
     [InlineData(1020, true, false)]
-    [InlineData(779, false, true)]
+    [InlineData(779, true, true)]
     [InlineData(780, true, true)]
     public async Task HalfDayHolidayUsesCalendarStartTimeIncludingAnnualDefinitions(int startMinute, bool allowed, bool annual)
     {
@@ -1060,7 +1087,8 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         var report = Success(await hr.GetReportAsync(periodId, null, null));
         Assert.Contains(date, report.PublicHolidays);
         var gross = 1200 - startMinute;
-        Assert.Equal(gross - OvertimeCalculator.RestMinutes(gross), Assert.Single(report.Results).RawMinutes);
+        var holidayMinutes = 1200 - Math.Max(startMinute, 780);
+        Assert.Equal(gross - OvertimeCalculator.RestMinutes(holidayMinutes), Assert.Single(report.Results).RawMinutes);
         // The following full holiday has no 13:00 boundary.
         var nextDay = Input(date.AddDays(1)); nextDay.Intervals = [new() { Start = new(8, 0), End = new(12, 0) }];
         Success(await Service("worker").SaveEntryAsync(nextDay));
@@ -1077,7 +1105,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
             await db.SaveChangesAsync();
         }
         var input = Input(date);
-        input.Intervals = [new() { Start = new(13, 0), End = new(14, 0) }, new() { Start = new(12, 0), End = new(12, 30) }];
+        input.Intervals = [new() { Start = new(13, 0), End = new(14, 0) }, new() { Start = new(11, 59), End = new(12, 30) }];
         Assert.False((await Service("worker").SaveEntryAsync(input)).IsSuccess);
         input.WorkDate = date.AddDays(-1); input.EndWorkDate = date;
         input.Intervals = [new() { Start = new(22, 0), End = new(2, 0) }];

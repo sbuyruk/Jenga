@@ -81,7 +81,20 @@
         </details>
 
         <h5 class="mt-3">Dönem Aralığındaki Kayıtlar</h5>
-        <OvertimeEntryTable Entries="_workspace.Entries" GroupByMonth="false" IsBusy="_busy" OnHistory="ShowHistory" />
+        var entriesByPeriod = _workspace.Entries.ToLookup(entry => _workspace.Periods.FirstOrDefault(period =>
+            period.StartDate <= entry.WorkDate && entry.WorkDate <= period.EndDate));
+        @foreach (var period in _workspace.Periods)
+        {
+            <section @key="period.Id">
+                <h6>@period.Name <span class="text-muted">(@period.StartDate.ToString("dd.MM.yyyy") – @period.EndDate.ToString("dd.MM.yyyy"))</span></h6>
+                <OvertimeEntryTable Entries="entriesByPeriod[period].ToList()" GroupByMonth="false" IsBusy="_busy" OnHistory="ShowHistory" />
+            </section>
+        }
+        @if (entriesByPeriod.Contains(null) || _workspace.Periods.Count == 0)
+        {
+            @if (entriesByPeriod.Contains(null)) { <h6>Dönem dışındaki kayıtlar</h6> }
+            <OvertimeEntryTable Entries="entriesByPeriod[null].ToList()" GroupByMonth="false" IsBusy="_busy" OnHistory="ShowHistory" />
+        }
 
         <h5 class="mt-4">Dönemler ve Toplama Çağrıları</h5>
         @if (_workspace.Periods.Count == 0) { <p class="text-muted">Seçilen tarihlerde dönem bulunmuyor.</p> }

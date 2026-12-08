@@ -416,8 +416,13 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             var earliest = holidayStarts.TryGetValue(input.WorkDate.Date, out var holidayStart)
                 ? Math.Min(eveningStart, holidayStart)
                 : eveningStart;
-            Require(intervals.All(x => x.EndMinute <= 8 * 60 || x.StartMinute >= earliest),
-                $"{input.WorkDate:dd.MM.yyyy}: Fazla mesai 08:00'e kadar bitmeli veya {OvertimeDisplay.Duration(earliest)} ve sonrasında başlamalıdır. Normal mesai saatleriyle çakışan aralıkları ayırın.");
+            const int lunchStart = 12 * 60;
+            const int lunchEnd = 13 * 60;
+            // When a holiday starts during lunch or at 13:00, the two eligible windows are continuous.
+            var afternoonStart = earliest <= lunchEnd ? Math.Min(earliest, lunchStart) : earliest;
+            Require(intervals.All(x => x.EndMinute <= 8 * 60 || x.StartMinute >= afternoonStart ||
+                (x.StartMinute >= lunchStart && x.EndMinute <= lunchEnd)),
+                $"{input.WorkDate:dd.MM.yyyy} günü 08:00’e kadar, 12:00–13:00 arasında ve {OvertimeDisplay.Duration(earliest)} itibarıyla fazla mesai girilebilir. Normal mesai saatleriyle çakışan aralıkları ayırın.");
         }
         var entry = input.Id == 0 ? null : await db.OvertimeEntries.Include(x => x.Intervals)
             .SingleOrDefaultAsync(x => x.Id == input.Id && x.PersonelId == personelId, cancellationToken);
