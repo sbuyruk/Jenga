@@ -14,6 +14,16 @@ public class OvertimeCalculatorTests
     };
 
     [Theory]
+    [InlineData(2026, 12, 14, 2026, 12, 25)]
+    [InlineData(2026, 12, 15, 2027, 1, 22)]
+    [InlineData(2024, 1, 31, 2024, 2, 23)]
+    [InlineData(2026, 7, 1, 2026, 7, 24)]
+    public void HrFilterEndsOnTheFridayBeforeTheTargetMonthsFinalWeek(
+        int year, int month, int day, int endYear, int endMonth, int endDay)
+        => Assert.Equal(new DateTime(endYear, endMonth, endDay),
+            OvertimeCalculator.DefaultHrFilterEnd(new DateTime(year, month, day)));
+
+    [Theory]
     [InlineData(0, 0)] [InlineData(1, 15)] [InlineData(240, 15)]
     [InlineData(241, 30)] [InlineData(450, 30)] [InlineData(451, 60)]
     public void WeekendRest_UsesInclusiveBoundaries(int gross, int rest)

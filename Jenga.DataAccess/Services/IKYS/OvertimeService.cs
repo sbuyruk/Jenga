@@ -272,6 +272,15 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             return (actor.IsManager, entries);
         }, cancellationToken);
 
+    public Task<Result<DateTime?>> GetNextPeriodStartAsync(CancellationToken cancellationToken = default)
+        => Run(false, async (db, actor) =>
+        {
+            Hr(actor);
+            var end = await db.OvertimePeriods.Where(x => x.Status == OvertimePeriodStatus.Finalized)
+                .MaxAsync(x => (DateTime?)x.EndDate, cancellationToken);
+            return end?.AddDays(1);
+        }, cancellationToken);
+
     public Task<Result<OvertimeWorkspace>> LoadAsync(string scope, DateTime start, DateTime end, CancellationToken cancellationToken = default)
         => Run(false, async (db, actor) =>
         {

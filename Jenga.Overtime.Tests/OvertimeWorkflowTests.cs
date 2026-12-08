@@ -143,6 +143,28 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
     private async Task<OvertimeEntry> Entry(string user = "worker")
         => Assert.Single(Success(await Service(user).LoadAsync("mine", Monday, Monday.AddDays(13))).Entries);
 
+    [Fact]
+    public async Task NextPeriodStartsAfterTheLatestFinalizedPeriodEnd()
+    {
+        await Reset();
+        var hr = Service("hr", true);
+        Assert.Null(Success(await hr.GetNextPeriodStartAsync()));
+
+        await using var db = database.CreateDbContext();
+        OvertimePeriod Period(DateTime start, OvertimePeriodStatus status) => new()
+        {
+            Name = "Test", StartDate = start, EndDate = start.AddDays(6), DueDate = start.AddDays(10), Status = status
+        };
+        db.OvertimePeriods.AddRange(
+            Period(Monday, OvertimePeriodStatus.Finalized),
+            Period(Monday.AddDays(-7), OvertimePeriodStatus.Finalized),
+            Period(Monday.AddDays(7), OvertimePeriodStatus.AwaitingSignature),
+            Period(Monday.AddDays(14), OvertimePeriodStatus.Collecting));
+        await db.SaveChangesAsync();
+
+        Assert.Equal(Monday.AddDays(7), Success(await hr.GetNextPeriodStartAsync()));
+    }
+
     [Theory]
     [InlineData(" relay.example.org ", "relay.example.org")]
     [InlineData("", "10.150.8.15")]

@@ -5,6 +5,14 @@ namespace Jenga.DataAccess.Services.IKYS;
 public static class OvertimeCalculator
 {
     public static DateTime MondayOf(DateTime date) => date.Date.AddDays(-((int)date.DayOfWeek + 6) % 7);
+
+    public static DateTime DefaultHrFilterEnd(DateTime start)
+    {
+        var month = start.Day <= 14 ? start : start.AddMonths(1);
+        var lastDay = new DateTime(month.Year, month.Month, DateTime.DaysInMonth(month.Year, month.Month));
+        return MondayOf(lastDay).AddDays(-3);
+    }
+
     public static int RestMinutes(int grossMinutes) => grossMinutes <= 0 ? 0 : grossMinutes <= 240 ? 15 : grossMinutes <= 450 ? 30 : 60;
     public static int NetMinutes(DateTime day, int grossMinutes, IReadOnlySet<DateTime>? publicHolidays = null)
         => grossMinutes - (day.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday || publicHolidays?.Contains(day.Date) == true ? RestMinutes(grossMinutes) : 0);

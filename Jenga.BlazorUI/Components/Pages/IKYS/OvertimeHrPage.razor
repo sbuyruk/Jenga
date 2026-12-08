@@ -27,7 +27,7 @@
         <ListAutoRefresh Refresh="RefreshAsync" />
         <div class="card card-body mb-3">
             <div class="d-flex flex-wrap align-items-end gap-2">
-                <div class="ot-date-filter-field"><label class="form-label" for="ot-start">Başlangıç</label><input id="ot-start" type="date" class="form-control" @bind="_start" /></div>
+                <div class="ot-date-filter-field"><label class="form-label" for="ot-start">Başlangıç</label><input id="ot-start" type="date" class="form-control" @bind="_start" @bind:after="SetDefaultFilterEnd" /></div>
                 <div class="ot-date-filter-field"><label class="form-label" for="ot-end">Bitiş</label><input id="ot-end" type="date" class="form-control" @bind="_end" /></div>
                 <button class="btn btn-outline-primary" disabled="@_busy" @onclick="LoadAsync">Göster</button>
             </div>
@@ -73,7 +73,7 @@
             <p class="small text-muted mt-2">Pazartesi–Pazar tam haftaları seçin. Ay sınırını aşan haftanın hangi döneme alınacağını tarihleri seçerek belirleyin.</p>
             <fieldset disabled="@_busy" class="row g-2 align-items-end">
                 <div class="col-md-3"><label class="form-label" for="ot-period-name">Dönem adı</label><input id="ot-period-name" class="form-control" maxlength="200" @bind="_periodName" /></div>
-                <div class="col-md-3"><label class="form-label" for="ot-period-start">Başlangıç (Pazartesi)</label><input id="ot-period-start" class="form-control" type="date" @bind="_periodStart" /></div>
+                <div class="col-md-3"><label class="form-label" for="ot-period-start">Başlangıç (Pazartesi)</label><input id="ot-period-start" class="form-control" type="date" @bind="_periodStart" @bind:after="SetDefaultPeriodEnd" /></div>
                 <div class="col-md-3"><label class="form-label" for="ot-period-end">Bitiş (Pazar)</label><input id="ot-period-end" class="form-control" type="date" @bind="_periodEnd" /></div>
                 <div class="col-md-3"><label class="form-label" for="ot-period-due">Son teslim</label><input id="ot-period-due" class="form-control" type="date" @bind="_dueDate" /></div>
             </fieldset>
@@ -193,14 +193,15 @@
 @code {
     private OvertimeWorkspace? _workspace;
     private DateTime _start = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(-1);
-    private DateTime _end = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(2).AddDays(-1);
+    private DateTime _end;
+    private void SetDefaultFilterEnd() => _end = OvertimeCalculator.DefaultHrFilterEnd(_start);
     private bool _busy = true;
     private List<OvertimeEvent>? _history;
     private OvertimeEntry? _historyEntry;
     private string _periodName = "";
     private DateTime _periodStart = OvertimeCalculator.MondayOf(DateTime.Today);
-    private DateTime _periodEnd = OvertimeCalculator.MondayOf(DateTime.Today).AddDays(6);
-    private DateTime _dueDate = OvertimeCalculator.MondayOf(DateTime.Today).AddDays(10);
+    private DateTime _periodEnd;
+    private DateTime _dueDate;
     private readonly List<(DateTime Start, DateTime End)> _createdPeriodRanges = [];
     private bool PeriodRangeExists =>
         _createdPeriodRanges.Any(x => x.Start <= _periodEnd.Date && x.End >= _periodStart.Date) ||
@@ -233,12 +234,33 @@
         }
     }
 
+    private void SetDefaultPeriodEnd()
+    {
+        var end = OvertimeCalculator.DefaultHrFilterEnd(_periodStart).AddDays(2);
+        if (_dueDate < end || _dueDate == _periodEnd.AddDays(4))
+            _dueDate = end.AddDays(4);
+        _periodEnd = end;
+    }
+
     private async Task LoadAsync()
     {
         _busy = true;
-        var range = (Start: _start, End: _end);
         try
         {
+            if (_workspace is null)
+            {
+                var nextStart = await Overtime.GetNextPeriodStartAsync();
+                if (nextStart.IsFailure)
+                {
+                    ToastService.ShowError(nextStart.Error.Message, 6000);
+                    return;
+                }
+                if (nextStart.Value is DateTime start)
+                    _start = _periodStart = start;
+                SetDefaultFilterEnd();
+                SetDefaultPeriodEnd();
+            }
+            var range = (Start: _start, End: _end);
             var result = await Overtime.LoadAsync("hr", range.Start, range.End);
             if (result.IsSuccess)
             {
