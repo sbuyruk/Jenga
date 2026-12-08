@@ -14,6 +14,7 @@
 
   <ItemGroup>
     <Folder Include="SeedData\Auth\" />
+    <EmbeddedResource Include="..\output\pdf\Fazla-Mesai-Kullanim-Kilavuzu.pdf" LogicalName="Fazla-Mesai-Kullanim-Kilavuzu.pdf" />
   </ItemGroup>
 
   <ItemGroup>

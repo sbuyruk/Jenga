@@ -4,7 +4,10 @@
 
 <article class="ot-guide">
     <header class="mb-4">
-        <a class="btn btn-sm btn-outline-secondary mb-3" href="@BackUrl"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>@BackLabel</a>
+        <div class="d-flex flex-wrap gap-2 mb-3">
+            <a class="btn btn-sm btn-outline-secondary" href="@BackUrl"><i class="bi bi-arrow-left me-1" aria-hidden="true"></i>@BackLabel</a>
+            <a class="btn btn-sm btn-outline-primary" href="@($"{Route}/pdf")" download data-enhance-nav="false"><i class="bi bi-download me-1" aria-hidden="true"></i>Kılavuzu PDF Olarak İndir</a>
+        </div>
         <h1 class="h3">Fazla Mesai Kullanım Kılavuzu</h1>
         <p>Mesai kaydı oluşturma, yönetici onayı, çizelge yazdırma ve İK dönem işlemleri.</p>
         <nav class="d-flex flex-wrap gap-2" aria-label="Kılavuz bölümleri">
