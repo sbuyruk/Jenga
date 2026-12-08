@@ -6,10 +6,18 @@ public static class OvertimeCalculator
 {
     public static DateTime MondayOf(DateTime date) => date.Date.AddDays(-((int)date.DayOfWeek + 6) % 7);
 
+    public static DateTime EndOfMonth(DateTime date) => new(date.Year, date.Month, DateTime.DaysInMonth(date.Year, date.Month));
+
+    public static bool IsValidFilterRange(DateTime start, DateTime end) =>
+        end.Date >= start.Date && (end - start).TotalDays <= 370;
+
+    public static DateTime HrFilterEndAfterStartChange(DateTime start, DateTime end) =>
+        IsValidFilterRange(start, end) ? end : EndOfMonth(start);
+
     public static DateTime DefaultHrFilterEnd(DateTime start)
     {
         var month = start.Day <= 14 ? start : start.AddMonths(1);
-        var lastDay = new DateTime(month.Year, month.Month, DateTime.DaysInMonth(month.Year, month.Month));
+        var lastDay = EndOfMonth(month);
         return MondayOf(lastDay).AddDays(-3);
     }
 

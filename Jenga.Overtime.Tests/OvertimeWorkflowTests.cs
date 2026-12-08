@@ -672,6 +672,51 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Assert.Equal(bytes, Success(await hr.GetSignedDocumentAsync(id)).Data);
         Assert.False((await hr.ReopenPeriodAsync(id, finalized.Version, "Değişiklik")).IsSuccess);
         Assert.False((await worker.GetSignedDocumentAsync(id)).IsSuccess);
+
+        var corrected = "%PDF-1.7 corrected"u8.ToArray();
+        Assert.False((await worker.SaveArchivedDocumentAsync(id, finalized.Version, "duzeltilmis.pdf", corrected)).IsSuccess);
+        Assert.False((await hr.SaveArchivedDocumentAsync(id, finalized.Version, "imza.png", corrected)).IsSuccess);
+        Assert.Equal(bytes, Success(await hr.GetSignedDocumentAsync(id)).Data);
+        Success(await hr.SaveArchivedDocumentAsync(id, finalized.Version, "duzeltilmis.pdf", corrected));
+        Assert.False((await hr.SaveArchivedDocumentAsync(id, finalized.Version, "eski.pdf", bytes)).IsSuccess);
+        var archive = Success(await hr.GetSignedDocumentAsync(id));
+        Assert.Equal("duzeltilmis.pdf", archive.Name);
+        Assert.Equal("application/pdf", archive.ContentType);
+        Assert.Equal(corrected, archive.Data);
+        var updated = Success(await hr.GetReportAsync(id, null, null));
+        Assert.Equal(finalized.FinalizedAt, updated.Period.FinalizedAt);
+        Assert.Equal(OvertimePeriodStatus.Finalized, updated.Period.Status);
+        Assert.Equal(report.Reference, updated.Reference);
+        Assert.Equal(person.Id, Assert.Single(updated.Results).Id);
+        Assert.Contains(updated.Events, e => e.Details == "imzali.pdf → duzeltilmis.pdf");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HrCanFillAnEmptyFinalizedArchive(bool zeroLength)
+    {
+        await Reset();
+        var hr = Service("hr", true);
+        var id = Success(await hr.CreatePeriodAsync("Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        var bytes = "%PDF-1.7 signed"u8.ToArray();
+        Assert.False((await hr.SaveArchivedDocumentAsync(id, (await Period()).Version, "imza.pdf", bytes)).IsSuccess);
+        await using (var db = database.CreateDbContext())
+        {
+            var period = await db.OvertimePeriods.SingleAsync(p => p.Id == id);
+            period.Status = OvertimePeriodStatus.Finalized;
+            period.FinalizedAt = Monday;
+            period.SignedDocument = zeroLength ? [] : null;
+            period.SignedFileName = "eski.pdf";
+            await db.SaveChangesAsync();
+        }
+
+        var header = Assert.Single(Success(await hr.LoadAsync("hr", Monday, Monday.AddDays(6))).Periods);
+        Assert.Null(header.SignedFileName);
+        Assert.False((await hr.GetSignedDocumentAsync(id)).IsSuccess);
+        Success(await hr.SaveArchivedDocumentAsync(id, header.Version, "imza.pdf", bytes));
+        Assert.Equal(bytes, Success(await hr.GetSignedDocumentAsync(id)).Data);
+        Assert.Equal("imza.pdf", (await Period()).SignedFileName);
     }
 
     [Fact]

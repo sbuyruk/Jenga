@@ -1,5 +1,6 @@
 using System.Net;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Jenga.BlazorUI.Components.Pages.IKYS;
 using Jenga.BlazorUI.Services.Common.Toast;
 using Jenga.DataAccess.Services.IKYS;
@@ -30,21 +31,47 @@ public sealed class OvertimeReportTests
             typeof(OvertimeHrPage).GetField("_workspace", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(page, workspace);
             var root = renderer.BeginRenderingComponent(page, ParameterView.Empty);
             await root.QuiescenceTask;
+            var today = DateTime.Today;
+            var monthEnd = new DateTime(today.Year, today.Month, DateTime.DaysInMonth(today.Year, today.Month));
+            Assert.Matches($"id=\"ot-end\"[^>]*value=\"{monthEnd:yyyy-MM-dd}\"", root.ToHtmlString());
 
             var start = new DateTime(2026, 11, 2);
-            workspace.Periods.Add(new() { Id = 1, Name = "First period", StartDate = start, EndDate = start.AddDays(6) });
-            workspace.Periods.Add(new() { Id = 2, Name = "Second period", StartDate = start.AddDays(7), EndDate = start.AddDays(13) });
+            workspace.Periods.Add(new() { Id = 1, Name = "First period", StartDate = start, EndDate = start.AddDays(6),
+                Status = OvertimePeriodStatus.Finalized, SignedFileName = "imza.pdf" });
+            workspace.Periods.Add(new() { Id = 2, Name = "Second period", StartDate = start.AddDays(7), EndDate = start.AddDays(13),
+                Status = OvertimePeriodStatus.Finalized });
+            workspace.Periods.Add(new() { Id = 3, Name = "Collecting period", StartDate = start.AddDays(21), EndDate = start.AddDays(27),
+                Status = OvertimePeriodStatus.Collecting });
+            workspace.Periods.Add(new() { Id = 4, Name = "Signature period", StartDate = start.AddDays(14), EndDate = start.AddDays(20),
+                Status = OvertimePeriodStatus.AwaitingSignature });
             await page.SetParametersAsync(ParameterView.Empty);
             var html = root.ToHtmlString();
-            Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(html, "First period").Count);
-            Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(html, "Second period").Count);
+            var panels = Regex.Matches(html, @"<details\b(?<attrs>[^>]*)>\s*<summary\b[^>]*>\s*<strong\b[^>]*>(?<name>[^<]+)")
+                .Select(match => (match.Groups["name"].Value.Trim(), Regex.IsMatch(match.Groups["attrs"].Value, @"\sopen\b")));
+            var expected = new[] { ("Collecting period", true), ("Signature period", true), ("Second period", false), ("First period", false) };
+            Assert.Equal(expected.Concat(expected), panels);
+            Assert.Contains("İmzalı Belgeyi Değiştir", WebUtility.HtmlDecode(html));
+            Assert.Contains("İmzalı Belge Yükle", WebUtility.HtmlDecode(html));
 
             workspace.Periods.RemoveAt(0);
             await page.SetParametersAsync(ParameterView.Empty);
             html = root.ToHtmlString();
             Assert.DoesNotContain("First period", html);
+            Assert.DoesNotContain("İmzalı Belgeyi Değiştir", WebUtility.HtmlDecode(html));
             Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(html, "Second period").Count);
         });
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("imza.pdf")]
+    public async Task FinalizedReportOffersDownloadOnlyWithAnArchivedFile(string? fileName)
+    {
+        var report = new OvertimeReport { CanSeeSummary = true,
+            Period = new() { Status = OvertimePeriodStatus.Finalized, SignedFileName = fileName } };
+        var html = await RenderAsync(report, 1);
+        Assert.Equal(fileName is not null, html.Contains("İmzalı Belgeyi İndir"));
+        Assert.Equal(fileName is null, html.Contains("Henüz imzalı belge yüklenmedi."));
     }
 
     [Theory]

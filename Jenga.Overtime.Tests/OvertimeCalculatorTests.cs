@@ -24,6 +24,26 @@ public class OvertimeCalculatorTests
             OvertimeCalculator.DefaultHrFilterEnd(new DateTime(year, month, day)));
 
     [Theory]
+    [InlineData(0)]
+    [InlineData(12)]
+    [InlineData(370)]
+    public void HrFilterPreservesAValidEndAfterStartChanges(int days)
+    {
+        var start = new DateTime(2026, 12, 3);
+        var end = start.AddDays(days);
+        Assert.Equal(end, OvertimeCalculator.HrFilterEndAfterStartChange(start, end));
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(371)]
+    public void HrFilterUsesTheNewStartsMonthEndWhenTheRangeIsInvalid(int days)
+    {
+        var start = new DateTime(2028, 2, 15);
+        Assert.Equal(new DateTime(2028, 2, 29), OvertimeCalculator.HrFilterEndAfterStartChange(start, start.AddDays(days)));
+    }
+
+    [Theory]
     [InlineData(0, 0)] [InlineData(1, 15)] [InlineData(240, 15)]
     [InlineData(241, 30)] [InlineData(450, 30)] [InlineData(451, 60)]
     public void WeekendRest_UsesInclusiveBoundaries(int gross, int rest)

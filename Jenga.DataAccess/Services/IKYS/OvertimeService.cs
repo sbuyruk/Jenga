@@ -237,7 +237,9 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
     private static IQueryable<OvertimePeriod> PeriodHeaders(ApplicationDbContext db) => db.OvertimePeriods.Select(x => new OvertimePeriod
     {
         Id = x.Id, Name = x.Name, StartDate = x.StartDate, EndDate = x.EndDate, DueDate = x.DueDate,
-        Status = x.Status, SignatureRevision = x.SignatureRevision, Version = x.Version, SignedFileName = x.SignedFileName, FinalizedAt = x.FinalizedAt
+        Status = x.Status, SignatureRevision = x.SignatureRevision, Version = x.Version, FinalizedAt = x.FinalizedAt,
+        SignedFileName = x.SignedDocument == null || x.SignedDocument.Length == 0 ? null
+            : string.IsNullOrEmpty(x.SignedFileName) ? "imzali-belge" : x.SignedFileName
     });
 
     public Task<Result<bool>> SetExternalInstitutionAsync(int personelId, string institution, CancellationToken cancellationToken = default)
@@ -284,7 +286,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
     public Task<Result<OvertimeWorkspace>> LoadAsync(string scope, DateTime start, DateTime end, CancellationToken cancellationToken = default)
         => Run(false, async (db, actor) =>
         {
-            Require(end.Date >= start.Date && (end - start).TotalDays <= 370, "En fazla bir yıllık tarih aralığı seçin.");
+            Require(OvertimeCalculator.IsValidFilterRange(start, end), "En fazla bir yıllık tarih aralığı seçin.");
             Require(scope is "mine" or "delegated" or "team" or "hr", "Geçersiz görünüm.");
             if (scope == "hr") Hr(actor);
             var entries = db.OvertimeEntries.AsNoTracking().Include(x => x.Intervals)
@@ -713,21 +715,42 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             var period = await db.OvertimePeriods.SingleOrDefaultAsync(x => x.Id == periodId, cancellationToken);
             Require(period?.Status == OvertimePeriodStatus.AwaitingSignature, "Yalnızca ıslak imza bekleyen dönem kesinleştirilebilir.");
             CheckVersion(period!.Version, version);
-            Require(document.Length is > 0 and <= 10 * 1024 * 1024, "İmzalı belge en fazla 10 MB olabilir.");
-            var extension = Path.GetExtension(fileName).ToLowerInvariant();
-            var isPdf = extension == ".pdf" && document.AsSpan().StartsWith("%PDF-"u8);
-            var isPng = extension == ".png" && document.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
-            var isJpeg = (extension is ".jpg" or ".jpeg") && document.AsSpan().StartsWith(new byte[] { 255, 216, 255 });
-            Require(isPdf || isPng || isJpeg, "İmzalı nüsha PDF, JPEG veya PNG olmalı; dosya içeriği uzantısıyla eşleşmelidir.");
-            period.SignedFileName = Path.GetFileName(fileName);
-            Require(period.SignedFileName.Length <= 200, "Belge adı en fazla 200 karakter olabilir.");
-            period.SignedContentType = isPdf ? "application/pdf" : isPng ? "image/png" : "image/jpeg";
-            period.SignedDocument = document;
+            SetSignedDocument(period, fileName, document);
             period.FinalizedAt = DateTime.Now;
             period.Status = OvertimePeriodStatus.Finalized;
-            Audit(db, "İmzalı belge alındı ve dönem kesinleştirildi", period.SignedFileName, periodId: periodId);
+            Audit(db, "İmzalı belge alındı ve dönem kesinleştirildi", period.SignedFileName!, periodId: periodId);
             return true;
         }, cancellationToken);
+
+    public Task<Result<bool>> SaveArchivedDocumentAsync(int periodId, byte[] version, string fileName, byte[] document, CancellationToken cancellationToken = default)
+        => Run(true, async (db, actor) =>
+        {
+            Hr(actor);
+            var period = await db.OvertimePeriods.SingleOrDefaultAsync(x => x.Id == periodId, cancellationToken);
+            Require(period?.Status == OvertimePeriodStatus.Finalized, "Arşiv belgesi yalnızca kesinleşmiş dönemlerde güncellenebilir.");
+            CheckVersion(period!.Version, version);
+            var replacing = period.SignedDocument is { Length: > 0 };
+            var previousName = period.SignedFileName;
+            SetSignedDocument(period, fileName, document);
+            Audit(db, replacing ? "İmzalı arşiv belgesi değiştirildi" : "İmzalı arşiv belgesi yüklendi",
+                replacing ? $"{previousName} → {period.SignedFileName}" : period.SignedFileName!, periodId: periodId);
+            return true;
+        }, cancellationToken);
+
+    private static void SetSignedDocument(OvertimePeriod period, string fileName, byte[] document)
+    {
+        Require(document.Length is > 0 and <= 10 * 1024 * 1024, "İmzalı belge en fazla 10 MB olabilir.");
+        var extension = Path.GetExtension(fileName).ToLowerInvariant();
+        var isPdf = extension == ".pdf" && document.AsSpan().StartsWith("%PDF-"u8);
+        var isPng = extension == ".png" && document.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
+        var isJpeg = (extension is ".jpg" or ".jpeg") && document.AsSpan().StartsWith(new byte[] { 255, 216, 255 });
+        Require(isPdf || isPng || isJpeg, "İmzalı nüsha PDF, JPEG veya PNG olmalı; dosya içeriği uzantısıyla eşleşmelidir.");
+        var name = Path.GetFileName(fileName);
+        Require(name.Length <= 200, "Belge adı en fazla 200 karakter olabilir.");
+        period.SignedFileName = name;
+        period.SignedContentType = isPdf ? "application/pdf" : isPng ? "image/png" : "image/jpeg";
+        period.SignedDocument = document;
+    }
 
     public Task<Result<bool>> SetScheduleAsync(int titleId, int weeklyHours, CancellationToken cancellationToken = default)
         => Run(true, async (db, actor) =>
@@ -960,7 +983,8 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             Hr(actor);
             var file = await db.OvertimePeriods.AsNoTracking().Where(x => x.Id == periodId)
                 .Select(x => new { x.SignedFileName, x.SignedContentType, x.SignedDocument }).SingleOrDefaultAsync(cancellationToken);
-            Require(file?.SignedDocument is not null, "İmzalı belge bulunamadı.");
-            return (file!.SignedFileName!, file.SignedContentType!, file.SignedDocument!);
+            Require(file?.SignedDocument is { Length: > 0 }, "İmzalı belge bulunamadı.");
+            return (string.IsNullOrEmpty(file!.SignedFileName) ? "imzali-belge" : file.SignedFileName,
+                file.SignedContentType ?? "application/octet-stream", file.SignedDocument!);
         }, cancellationToken);
 }

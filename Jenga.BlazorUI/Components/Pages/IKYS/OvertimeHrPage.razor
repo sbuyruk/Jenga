@@ -27,7 +27,7 @@
         <ListAutoRefresh Refresh="RefreshAsync" />
         <div class="card card-body mb-3">
             <div class="d-flex flex-wrap align-items-end gap-2">
-                <div class="ot-date-filter-field"><label class="form-label" for="ot-start">Başlangıç</label><input id="ot-start" type="date" class="form-control" @bind="_start" @bind:after="SetDefaultFilterEnd" /></div>
+                <div class="ot-date-filter-field"><label class="form-label" for="ot-start">Başlangıç</label><input id="ot-start" type="date" class="form-control" @bind="_start" @bind:after="AdjustFilterEnd" /></div>
                 <div class="ot-date-filter-field"><label class="form-label" for="ot-end">Bitiş</label><input id="ot-end" type="date" class="form-control" @bind="_end" /></div>
                 <button class="btn btn-outline-primary" disabled="@_busy" @onclick="LoadAsync">Göster</button>
             </div>
@@ -81,14 +81,19 @@
         </details>
 
         <h5 class="mt-3">Dönem Aralığındaki Kayıtlar</h5>
-        var entriesByPeriod = _workspace.Entries.ToLookup(entry => _workspace.Periods.FirstOrDefault(period =>
+        var periods = _workspace.Periods.OrderByDescending(period => period.StartDate).ThenByDescending(period => period.Id).ToList();
+        var entriesByPeriod = _workspace.Entries.ToLookup(entry => periods.FirstOrDefault(period =>
             period.StartDate <= entry.WorkDate && entry.WorkDate <= period.EndDate));
-        @foreach (var period in _workspace.Periods)
+        @foreach (var period in periods)
         {
-            <section @key='($"entries-{period.Id}")'>
-                <h6>@period.Name <span class="text-muted">(@period.StartDate.ToString("dd.MM.yyyy") – @period.EndDate.ToString("dd.MM.yyyy"))</span></h6>
-                <OvertimeEntryTable Entries="entriesByPeriod[period].ToList()" GroupByMonth="false" IsBusy="_busy" OnHistory="ShowHistory" />
-            </section>
+            <details class="card my-3" open="@(period.Status != OvertimePeriodStatus.Finalized)" @key='($"entries-{period.Id}")'>
+                <summary class="card-header"><strong>@period.Name</strong> <span class="text-muted">(@period.StartDate.ToString("dd.MM.yyyy") – @period.EndDate.ToString("dd.MM.yyyy"))</span>
+                    <span class="badge bg-secondary">@period.Status.Label()</span>
+                </summary>
+                <div class="card-body">
+                    <OvertimeEntryTable Entries="entriesByPeriod[period].ToList()" GroupByMonth="false" IsBusy="_busy" OnHistory="ShowHistory" />
+                </div>
+            </details>
         }
         @if (entriesByPeriod.Contains(null) || _workspace.Periods.Count == 0)
         {
@@ -98,14 +103,15 @@
 
         <h5 class="mt-4">Dönemler ve Toplama Çağrıları</h5>
         @if (_workspace.Periods.Count == 0) { <p class="text-muted">Seçilen tarihlerde dönem bulunmuyor.</p> }
-        @foreach (var period in _workspace.Periods)
+        @foreach (var period in periods)
         {
-            <section class="card my-3" @key='($"collection-{period.Id}")'>
-                <div class="card-header d-flex flex-wrap justify-content-between gap-2">
-                    <strong>@period.Name <span class="small text-muted">#@period.Id</span></strong><span class="badge bg-secondary">@period.Status.Label()</span>
-                </div>
+            <details class="card my-3" open="@(period.Status != OvertimePeriodStatus.Finalized)" @key='($"collection-{period.Id}")'>
+                <summary class="card-header">
+                    <strong>@period.Name <span class="small text-muted">#@period.Id</span></strong> <span class="text-muted">(@period.StartDate.ToString("dd.MM.yyyy") – @period.EndDate.ToString("dd.MM.yyyy"))</span>
+                    <span class="badge bg-secondary">@period.Status.Label()</span>
+                </summary>
                 <div class="card-body">
-                    <p>@period.StartDate.ToString("dd.MM.yyyy") – @period.EndDate.ToString("dd.MM.yyyy") · Son teslim: @period.DueDate.ToString("dd.MM.yyyy")</p>
+                    <p>Son teslim: @period.DueDate.ToString("dd.MM.yyyy")</p>
                     <div class="d-flex flex-wrap gap-2 mb-3">
                         <a class="btn btn-sm btn-outline-primary" href="@($"/ikys/overtime/report/{period.Id}?returnTo=hr")">Hesaplama ve İmza Listesi</a>
                         <a class="btn btn-sm btn-outline-secondary" href="@($"/ikys/overtime/report/{period.Id}?returnTo=hr&calculationsOnly=true")">Tüm Personelin Hesaplama Ayrıntıları</a>
@@ -118,11 +124,19 @@
                             <button class="btn btn-sm btn-success" disabled="@_busy" @onclick="() => StartFinalize(period)">İmzalı Belgeyi Kaydet ve Kesinleştir</button>
                         }
                         @if (period.Status == OvertimePeriodStatus.Finalized)
-                        { <a class="btn btn-sm btn-outline-success" href="@($"/ikys/overtime/report/{period.Id}?returnTo=hr")">İmzalı Belge / Arşiv</a> }
+                        {
+                            @if (period.SignedFileName is not null)
+                            {
+                                <a class="btn btn-sm btn-outline-success" href="@($"/ikys/overtime/report/{period.Id}?returnTo=hr")">İmzalı Belge / Arşiv</a>
+                            }
+                            <button class="btn btn-sm btn-outline-primary" disabled="@_busy" @onclick="() => StartFinalize(period)">
+                                @(period.SignedFileName is null ? "İmzalı Belge Yükle" : "İmzalı Belgeyi Değiştir")
+                            </button>
+                        }
                     </div>
                     <OvertimeDeliveryTable Period="period" Deliveries="_workspace.Deliveries" IsBusy="_busy" ReturnToHr="true" OnIssue="Issue" OnReceive="Receive" OnReopen="StartReopen" />
                 </div>
-            </section>
+            </details>
         }
         @if (_reopenPeriod is not null || _reopenDelivery is not null)
         {
@@ -155,12 +169,15 @@
         }
         @if (_finalizePeriod is not null)
         {
+            var archived = _finalizePeriod.Status == OvertimePeriodStatus.Finalized;
             <div class="modal-backdrop fade show"></div>
             <div class="modal show" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="ot-finalize-title" style="display: block;" @onkeydown="HandleFinalizeKeyDown" @ref="_finalizeDialog">
                 <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
                     <div class="modal-content">
                         <div class="modal-header">
-                            <h5 class="modal-title" id="ot-finalize-title">İmzalı Belgeyi Kaydet ve Kesinleştir</h5>
+                            <h5 class="modal-title" id="ot-finalize-title">@(archived
+                                ? (_finalizePeriod.SignedFileName is null ? "İmzalı Belge Yükle" : "İmzalı Belgeyi Değiştir")
+                                : "İmzalı Belgeyi Kaydet ve Kesinleştir")</h5>
                             <button type="button" class="btn-close" disabled="@_busy" @onclick="CloseFinalize" aria-label="Kapat"></button>
                         </div>
                         <div class="modal-body">
@@ -168,7 +185,14 @@
                                 <strong>@_finalizePeriod.Name</strong>
                                 <div class="small text-muted mt-1">@_finalizePeriod.StartDate.ToString("dd.MM.yyyy") – @_finalizePeriod.EndDate.ToString("dd.MM.yyyy")</div>
                             </div>
-                            <p>GMY'nin ıslak imzasından dönen belgeyi ekleyin. Kesinleşen dönem değiştirilemez.</p>
+                            @if (archived)
+                            {
+                                <p class="text-break">@(_finalizePeriod.SignedFileName is null ? "Henüz imzalı belge yüklenmedi." : $"Mevcut belge: {_finalizePeriod.SignedFileName}")</p>
+                            }
+                            else
+                            {
+                                <p>GMY'nin ıslak imzasından dönen belgeyi ekleyin.</p>
+                            }
                             <label class="form-label" for="ot-signed-file">İmzalı nüsha <span class="text-danger">*</span></label>
                             <InputFile id="ot-signed-file" OnChange="SelectFile" accept=".pdf,.jpg,.jpeg,.png" class="form-control" disabled="@_busy" />
                             <div class="form-text">PDF, JPEG veya PNG; en fazla 10 MB.</div>
@@ -178,7 +202,7 @@
                             <button type="button" class="btn btn-outline-secondary me-auto" disabled="@_busy" @onclick="CloseFinalize">Vazgeç</button>
                             <button type="button" class="btn btn-success" disabled="@(_busy || _signedData is null)" @onclick="FinalizePeriod">
                                 @if (_busy) { <JengaLoading Inline="true" /> }
-                                Kaydet ve Kesinleştir
+                                @(archived ? "Belgeyi Kaydet" : "Kaydet ve Kesinleştir")
                             </button>
                         </div>
                     </div>
@@ -193,8 +217,8 @@
 @code {
     private OvertimeWorkspace? _workspace;
     private DateTime _start = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(-1);
-    private DateTime _end;
-    private void SetDefaultFilterEnd() => _end = OvertimeCalculator.DefaultHrFilterEnd(_start);
+    private DateTime _end = OvertimeCalculator.EndOfMonth(DateTime.Today);
+    private void AdjustFilterEnd() => _end = OvertimeCalculator.HrFilterEndAfterStartChange(_start, _end);
     private bool _busy = true;
     private List<OvertimeEvent>? _history;
     private OvertimeEntry? _historyEntry;
@@ -256,8 +280,11 @@
                     return;
                 }
                 if (nextStart.Value is DateTime start)
-                    _start = _periodStart = start;
-                SetDefaultFilterEnd();
+                {
+                    _periodStart = start;
+                    if (OvertimeCalculator.IsValidFilterRange(start, _end))
+                        _start = start;
+                }
                 SetDefaultPeriodEnd();
             }
             var range = (Start: _start, End: _end);
@@ -369,6 +396,19 @@
     private async Task FinalizePeriod()
     {
         if (_busy || _finalizePeriod is null || _signedData is null || _signedName is null) return;
-        await Act(async () => { var result = await Overtime.FinalizeAsync(_finalizePeriod.Id, _finalizePeriod.Version, _signedName, _signedData); if (result.IsSuccess) { _finalizePeriod = null; _signedData = null; _signedName = null; } return result; }, "İmzalı belge arşivlendi; dönem kesinleştirildi.");
+        var archived = _finalizePeriod.Status == OvertimePeriodStatus.Finalized;
+        await Act(async () =>
+        {
+            var result = archived
+                ? await Overtime.SaveArchivedDocumentAsync(_finalizePeriod.Id, _finalizePeriod.Version, _signedName, _signedData)
+                : await Overtime.FinalizeAsync(_finalizePeriod.Id, _finalizePeriod.Version, _signedName, _signedData);
+            if (result.IsSuccess)
+            {
+                _finalizePeriod = null;
+                _signedData = null;
+                _signedName = null;
+            }
+            return result;
+        }, archived ? "İmzalı belge arşive kaydedildi." : "İmzalı belge arşivlendi; dönem kesinleştirildi.");
     }
 }
