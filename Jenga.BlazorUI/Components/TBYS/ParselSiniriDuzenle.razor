@@ -1,0 +1,142 @@
+@using Jenga.DataAccess.Services.TBYS
+@using Jenga.Models.TBYS
+@using System.Xml
+@inject ITasinmazKontrolService Servis
+
+@if (!_acik)
+{
+    <button type="button" class="btn btn-outline-primary btn-sm mb-3" disabled="@_mesgul" @onclick="AcAsync">
+        <i class="bi bi-map me-1" aria-hidden="true"></i>Parsel sınırını güncelle
+    </button>
+}
+else
+{
+    <section class="card mb-3" aria-label="Parsel sınırını güncelle">
+        <div class="card-body">
+            <h3 class="h5">Parsel sınırını güncelle</h3>
+            <label class="form-label" for="@DosyaAlani">Yeni sınırın KML dosyası (en fazla 5 MB)</label>
+            <InputFile id="@DosyaAlani" class="form-control mb-3" accept=".kml" disabled="@_mesgul" OnChange="DosyaSecAsync" />
+            @if (string.IsNullOrWhiteSpace(_mevcut))
+            {
+                <p class="text-muted small">Bu taşınmaz için kayıtlı parsel sınırı bulunmuyor.</p>
+            }
+            @if (_yeni is not null)
+            {
+                var surum = _onizlemeSurumu;
+                <ParselSiniriOnizleme @key="surum" Mevcut="@_mevcut" Yeni="@_yeni.GeoJson" Hazir="@(() => OnizlemeHazir(surum))" />
+            }
+            <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-primary" disabled="@(_mesgul || !_hazir)" @onclick="KaydetAsync">Yeni sınırı kaydet</button>
+                <button type="button" class="btn btn-outline-secondary" disabled="@_mesgul" @onclick="Kapat">Vazgeç</button>
+            </div>
+        </div>
+    </section>
+}
+@if (_hata is not null)
+{
+    <div class="alert alert-danger" role="alert">@_hata</div>
+}
+@if (_kaydedildi)
+{
+    <div class="alert alert-success" role="status">Parsel sınırı kaydedildi.</div>
+}
+
+@code {
+    [Parameter, EditorRequired] public int TasinmazId { get; set; }
+    private string DosyaAlani => $"parsel-kml-{TasinmazId}";
+    private string? _mevcut, _hata;
+    private ParselSiniri? _yeni;
+    private bool _acik, _mesgul, _hazir, _kaydedildi;
+    private int _onizlemeSurumu;
+
+    private async Task AcAsync()
+    {
+        if (_mesgul) return;
+        _mesgul = true;
+        _kaydedildi = false;
+        _hata = null;
+        try
+        {
+            var sonuc = await Servis.GetDuzenlenecekParselAsync(TasinmazId);
+            if (sonuc.IsFailure) { _hata = sonuc.Error.Message; return; }
+            _mevcut = sonuc.Value;
+            _acik = true;
+        }
+        finally { _mesgul = false; }
+    }
+
+    private async Task DosyaSecAsync(InputFileChangeEventArgs e)
+    {
+        if (_mesgul || !_acik) return;
+        _onizlemeSurumu++;
+        _hazir = false;
+        _yeni = null;
+        _hata = null;
+        if (e.FileCount == 0) return;
+        var dosya = e.File;
+        if (!string.Equals(Path.GetExtension(dosya.Name), ".kml", StringComparison.OrdinalIgnoreCase)
+            || dosya.Size is <= 0 or > ParselSiniri.AzamiDosyaBoyutu)
+        {
+            _hata = "En fazla 5 MB büyüklüğünde, boş olmayan bir KML dosyası seçin.";
+            return;
+        }
+        _mesgul = true;
+        try
+        {
+            await using var stream = dosya.OpenReadStream(ParselSiniri.AzamiDosyaBoyutu);
+            _yeni = await ParselSiniri.KmlOkuAsync(stream);
+        }
+        catch (InvalidDataException ex) { _hata = ex.Message; }
+        catch (XmlException) { _hata = "Dosya geçerli bir KML belgesi olarak okunamadı."; }
+        catch (Exception ex) when (ex is IOException or JSException or OperationCanceledException)
+        { _hata = "Dosya yüklenemedi. Dosyayı yeniden seçin."; }
+        finally { _mesgul = false; }
+    }
+
+    private void OnizlemeHazir(int surum)
+    {
+        if (_acik && _yeni is not null && surum == _onizlemeSurumu) _hazir = true;
+    }
+
+    private async Task KaydetAsync()
+    {
+        if (_mesgul || !_acik || !_hazir || _yeni is null) return;
+        _mesgul = true;
+        try
+        {
+            var sonuc = await Servis.ParselSiniriniGuncelleAsync(TasinmazId, _mevcut, _yeni);
+            if (sonuc.IsFailure && sonuc.Error.Code == "General.Conflict")
+            {
+                _hazir = false;
+                _onizlemeSurumu++;
+                var guncel = await Servis.GetDuzenlenecekParselAsync(TasinmazId);
+                if (guncel.IsSuccess)
+                {
+                    _mevcut = guncel.Value;
+                    _hata = "Başka bir kullanıcı parsel sınırını değiştirdi. Yüklediğiniz KML’yi haritadaki güncel sınırla karşılaştırıp yeniden kaydedin.";
+                    return;
+                }
+                Kapat();
+                _hata = guncel.Error.Message;
+                return;
+            }
+            if (sonuc.IsFailure)
+            {
+                Kapat();
+                _hata = sonuc.Error.Message;
+                return;
+            }
+            Kapat();
+            _kaydedildi = true;
+        }
+        finally { _mesgul = false; }
+    }
+
+    private void Kapat()
+    {
+        _onizlemeSurumu++;
+        _acik = _hazir = false;
+        _mevcut = _hata = null;
+        _yeni = null;
+    }
+}

@@ -123,9 +123,73 @@ public class TasinmazHaritaTests
         });
     }
 
-    private static ServiceProvider Services(Result<List<TasinmazHaritaNoktasi>> sonuc) => new ServiceCollection().AddLogging()
+    [Fact]
+    public async Task Harita_IlkGuncellemedeDugmeyiAcarVeAramadanSonraYalnizcaSeciliIdleriGonderir()
+    {
+        List<TasinmazHaritaNoktasi> noktalar = [
+            new() { TasinmazId = 1, Ili = "Ankara" },
+            new() { TasinmazId = 2, Ili = "Antalya" }
+        ];
+        var js = new HaritaJS();
+        using var services = Services(Result<List<TasinmazHaritaNoktasi>>.Success(noktalar), js);
+        await using var renderer = new HtmlRenderer(services, services.GetRequiredService<ILoggerFactory>());
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            TasinmazHarita form = null!;
+            var root = await renderer.RenderComponentAsync<Host>(ParameterView.FromDictionary(new Dictionary<string, object?>
+            { [nameof(Host.Capture)] = (Action<TasinmazHarita>)(h => form = h) }));
+            var yasamDongusu = (IHandleAfterRender)form;
+            bool DugmePasif() => Regex.IsMatch(System.Net.WebUtility.HtmlDecode(root.ToHtmlString()),
+                """<button\b[^>]*\bdisabled\b[^>]*>Tümünü Göster</button>""");
+            Assert.True(DugmePasif());
+            await yasamDongusu.OnAfterRenderAsync();
+            Assert.False(DugmePasif());
+            Assert.Same(noktalar, Assert.Single(js.VeriYuklemeleri));
+            Assert.Equal(new[] { 1, 2 }, Assert.Single(js.Guncellemeler));
+
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            Task Ara(string metin)
+            {
+                typeof(TasinmazHarita).GetField("_arama", flags)!.SetValue(form, metin);
+                return (Task)typeof(TasinmazHarita).GetMethod("AramayiBekletAsync", flags)!.Invoke(form, null)!;
+            }
+            var ilkArama = Ara("An");
+            var sonArama = Ara("Antalya");
+            await ilkArama;
+            await yasamDongusu.OnAfterRenderAsync();
+            Assert.Single(js.Guncellemeler);
+            await sonArama;
+            await yasamDongusu.OnAfterRenderAsync();
+            Assert.Equal(new[] { 2 }, js.Guncellemeler.Last());
+
+            var bekleyen = Ara("Ankara");
+            typeof(TasinmazHarita).GetMethod("TumunuGoster", flags)!.Invoke(form, null);
+            await yasamDongusu.OnAfterRenderAsync();
+            await bekleyen;
+            await yasamDongusu.OnAfterRenderAsync();
+            Assert.Equal(3, js.Guncellemeler.Count);
+            Assert.Equal(new[] { 1, 2 }, js.Guncellemeler.Last());
+            Assert.Single(js.VeriYuklemeleri);
+        });
+    }
+
+    private static ServiceProvider Services(Result<List<TasinmazHaritaNoktasi>> sonuc, IJSRuntime? js = null) => new ServiceCollection().AddLogging()
         .AddSingleton(KontrolListeTests.Fake<ITasinmazKontrolService>.Olustur((ad, _) => ad == "GetHaritaNoktalariAsync" ? Task.FromResult(sonuc) : throw new InvalidOperationException(ad)))
-        .AddSingleton<IJSRuntime, NullJS>().BuildServiceProvider();
+        .AddSingleton<IJSRuntime>(js ?? new NullJS()).BuildServiceProvider();
+
+    private sealed class HaritaJS : IJSRuntime, IJSObjectReference
+    {
+        public List<object?> VeriYuklemeleri { get; } = [];
+        public List<int[]> Guncellemeler { get; } = [];
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args)
+        {
+            if (identifier == "olustur") VeriYuklemeleri.Add(args![1]);
+            if (identifier == "guncelle") Guncellemeler.Add(Assert.IsType<int[]>(Assert.Single(args!)));
+            return ValueTask.FromResult(identifier is "import" or "olustur" ? (TValue)(object)this : default!);
+        }
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => InvokeAsync<TValue>(identifier, args);
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
 
     private sealed class HaritaNavigation : NavigationManager
     {

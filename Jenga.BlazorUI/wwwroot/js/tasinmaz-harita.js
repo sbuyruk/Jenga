@@ -69,7 +69,7 @@ function parselLejanti(L, map, parselKatmani) {
     parselKatmani.on('add remove', () => { kutu.hidden = !map.hasLayer(parselKatmani); });
 }
 
-function leafletYukle() {
+export function leafletYukle() {
     if (window.L) return Promise.resolve(window.L);
     if (leafletReady) return leafletReady;
     leafletReady = new Promise((resolve, reject) => {
@@ -149,7 +149,30 @@ function bilgiKartlari(noktalar, parselMerkezi) {
     return root;
 }
 
-export async function olustur(element) {
+function noktalariGrupla(noktalar, anahtarSec) {
+    const gruplar = new Map();
+    for (const nokta of noktalar) {
+        const anahtar = anahtarSec(nokta);
+        if (!anahtar) continue;
+        if (!gruplar.has(anahtar)) gruplar.set(anahtar, []);
+        gruplar.get(anahtar).push(nokta);
+    }
+    return gruplar;
+}
+
+function grupFiltresi(grup, goster) {
+    let onceki = [];
+    let kaldir;
+    return seciliIdler => {
+        const gorunen = grup.filter(n => seciliIdler.has(n.tasinmazId));
+        if (gorunen.length === onceki.length && gorunen.every((n, i) => n === onceki[i])) return;
+        kaldir?.();
+        kaldir = gorunen.length ? goster(gorunen) : null;
+        onceki = gorunen;
+    };
+}
+
+export async function olustur(element, noktalar) {
     const L = await leafletYukle();
     if (!element.isConnected) throw new Error('Harita kapatıldı.');
     const map = L.map(element, { zoomControl: false, zoomSnap: 0.1 });
@@ -212,7 +235,7 @@ export async function olustur(element) {
     const parselKatmani = L.featureGroup().addTo(map);
     const parselSinirlari = L.featureGroup().addTo(parselKatmani);
     const parselIsaretleri = L.layerGroup().addTo(parselKatmani);
-    const parselGorunumleri = [];
+    const parselGorunumleri = new Set();
     L.control.layers({}, {
         'Kontrol konumları': kontrolKatmani,
         'Parsel sınırları': parselKatmani
@@ -345,75 +368,71 @@ export async function olustur(element) {
         if (oncekiBoyut.x !== element.clientWidth || oncekiBoyut.y !== element.clientHeight) {
             yaklasmayiIptalEt();
         }
-        map.invalidateSize();
-        if (oncekiBoyut.equals(map.getSize())) return;
-        if (sonuclariSigdir) sigdir();
-        else if (!acilisBekliyor) turkiyeyiSigdir();
-        kontrolKatmani.eachLayer(marker => { if (marker.isPopupOpen()) marker.getPopup().update(); });
-        parselSinirlari.eachLayer(parsel => { if (parsel.isPopupOpen()) parsel.getPopup().update(); });
+        map.invalidateSize({ animate: false, pan: true, debounceMoveend: true });
     });
     observer.observe(element);
+
+    const konumlar = noktalariGrupla(noktalar, n => Number.isFinite(n.enlem) && Number.isFinite(n.boylam)
+        ? `${n.enlem},${n.boylam}` : null);
+    const filtreler = [];
+    for (const grup of konumlar.values()) {
+        filtreler.push(grupFiltresi(grup, gorunen => {
+            const nokta = gorunen[0];
+            const icon = L.divIcon({ className: 'tasinmaz-isaret', html: gorunen.length > 1 ? String(gorunen.length) : '<i class="bi bi-building" aria-hidden="true"></i>', iconSize: [34, 34], iconAnchor: [17, 17] });
+            const title = gorunen.length > 1 ? `${gorunen.length} taşınmaz` : `Sicil No: ${nokta.emlakSicilNo || '—'}`;
+            const merkez = L.latLng(nokta.enlem, nokta.boylam);
+            const isaret = L.marker(merkez, { icon, title, alt: title, keyboard: true })
+                .bindPopup(() => bilgiKartlari(gorunen), { maxWidth: 320, autoPanPadding: [16, 16] }).addTo(kontrolKatmani);
+            const sec = () => {
+                if (geriDonus?.popup === isaret.getPopup()) {
+                    isaret.closePopup();
+                    return;
+                }
+                konumaYaklas(isaret, L.latLngBounds(merkez, merkez), merkez, Math.max(16, map.getZoom()));
+            };
+            isaret.off('click keypress').on('click', sec).on('keypress', ({ originalEvent }) => {
+                if (originalEvent.key === 'Enter') sec();
+            });
+            return () => kontrolKatmani.removeLayer(isaret);
+        }));
+    }
+
+    const parseller = noktalariGrupla(noktalar, n => n.parselGeometrisiGeoJson);
+    for (const [geoJson, grup] of parseller) {
+        try {
+            const geometri = JSON.parse(geoJson);
+            if (!['Polygon', 'MultiPolygon'].includes(geometri?.type)) continue;
+            const parsel = L.geoJSON(geometri, { style: { color: '#0f766e', weight: 2, fillOpacity: 0.22 } });
+            const sinir = parsel.getBounds();
+            if (!sinir.isValid()) continue;
+            const merkez = sinir.getCenter();
+            filtreler.push(grupFiltresi(grup, gorunen => {
+                parsel.bindPopup(() => bilgiKartlari(gorunen, merkez), { maxWidth: 320, autoPanPadding: [16, 16] })
+                    .addTo(parselSinirlari);
+                const isaret = L.marker(merkez, { ...parselSimgesi(L, gorunen), zIndexOffset: 1000 })
+                    .on('click', () => konumaYaklas(parsel, sinir, merkez));
+                const gorunum = { sinir, isaret };
+                parselGorunumleri.add(gorunum);
+                return () => {
+                    parselGorunumleri.delete(gorunum);
+                    parselIsaretleri.removeLayer(isaret);
+                    parselSinirlari.removeLayer(parsel);
+                    parsel.unbindPopup();
+                };
+            }));
+        } catch (error) {
+            console.warn('Parsel sınırı çizilemedi.', grup.map(n => n.tasinmazId), error);
+        }
+    }
+
     return {
-        guncelle(noktalar) {
+        guncelle(tasinmazIdleri) {
             if (kapali) return;
             yaklasmayiIptalEt();
             geriDonus = null;
-            kontrolKatmani.clearLayers();
-            parselSinirlari.clearLayers();
-            parselIsaretleri.clearLayers();
-            parselGorunumleri.length = 0;
-            const konumlar = new Map();
-            const parseller = new Map();
-            for (const nokta of noktalar) {
-                const geometri = nokta.parselGeometrisiGeoJson;
-                if (geometri) {
-                    if (!parseller.has(geometri)) parseller.set(geometri, []);
-                    parseller.get(geometri).push(nokta);
-                }
-                if (!Number.isFinite(nokta.enlem) || !Number.isFinite(nokta.boylam)) continue;
-                const key = `${nokta.enlem},${nokta.boylam}`;
-                if (!konumlar.has(key)) konumlar.set(key, []);
-                konumlar.get(key).push(nokta);
-            }
-            for (const grup of konumlar.values()) {
-                const nokta = grup[0];
-                const icon = L.divIcon({ className: 'tasinmaz-isaret', html: grup.length > 1 ? String(grup.length) : '<i class="bi bi-building" aria-hidden="true"></i>', iconSize: [34, 34], iconAnchor: [17, 17] });
-                const title = grup.length > 1 ? `${grup.length} taşınmaz` : `Sicil No: ${nokta.emlakSicilNo || '—'}`;
-                const merkez = L.latLng(nokta.enlem, nokta.boylam);
-                const isaret = L.marker(merkez, { icon, title, alt: title, keyboard: true })
-                    .bindPopup(bilgiKartlari(grup), { maxWidth: 320, autoPanPadding: [16, 16] }).addTo(kontrolKatmani);
-                const sec = () => {
-                    if (geriDonus?.popup === isaret.getPopup()) {
-                        isaret.closePopup();
-                        return;
-                    }
-                    const sinir = L.latLngBounds(merkez, merkez);
-                    konumaYaklas(isaret, sinir, merkez, Math.max(16, map.getZoom()));
-                };
-                // Leaflet'in kartı hemen açan varsayılan işleyicilerini kamera geçişiyle değiştir.
-                isaret.off('click keypress').on('click', sec).on('keypress', ({ originalEvent }) => {
-                    if (originalEvent.key === 'Enter') sec();
-                });
-            }
-            for (const [geoJson, grup] of parseller) {
-                try {
-                    const geometri = JSON.parse(geoJson);
-                    if (!['Polygon', 'MultiPolygon'].includes(geometri?.type)) continue;
-                    const parsel = L.geoJSON(geometri, { style: { color: '#0f766e', weight: 2, fillOpacity: 0.22 } });
-                    const sinir = parsel.getBounds();
-                    if (!sinir.isValid()) continue;
-                    const merkez = sinir.getCenter();
-                    parsel
-                        .bindPopup(() => bilgiKartlari(grup, merkez), { maxWidth: 320, autoPanPadding: [16, 16] })
-                        .addTo(parselSinirlari);
-
-                    const isaret = L.marker(merkez, { ...parselSimgesi(L, grup), zIndexOffset: 1000 })
-                        .on('click', () => konumaYaklas(parsel, sinir, merkez));
-                    parselGorunumleri.push({ sinir, isaret });
-                } catch (error) {
-                    console.warn('Parsel sınırı çizilemedi.', grup.map(nokta => nokta.tasinmazId), error);
-                }
-            }
+            map.closePopup();
+            const seciliIdler = new Set(tasinmazIdleri);
+            for (const filtrele of filtreler) filtrele(seciliIdler);
             if (veriYuklendi || sonuclariSigdir) gorunumuGuncelle();
             veriYuklendi = true;
             parselIsaretleriniGuncelle();

@@ -1,0 +1,63 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+@inject ILogger<ParselSiniriOnizleme> Logger
+
+@if (_hata)
+{
+    <div class="alert alert-warning" role="alert">Parsel sınırları haritada gösterilemedi. Mevcut sınırı ve KML dosyasını kontrol edip yeniden deneyin.</div>
+}
+<div @ref="_element" class="rounded border mb-3" style="height:clamp(320px,50vh,540px)" role="region" aria-label="Mevcut ve yeni parsel sınırı karşılaştırması"></div>
+
+@code {
+    [Parameter] public string? Mevcut { get; set; }
+    [Parameter, EditorRequired] public string Yeni { get; set; } = "";
+    [Parameter] public EventCallback Hazir { get; set; }
+    private ElementReference _element;
+    private IJSObjectReference? _modul, _harita;
+    private bool _kapali, _yukleniyor, _hata;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        _yukleniyor = true;
+        try
+        {
+            _modul = await JS.InvokeAsync<IJSObjectReference>("import", "./js/parsel-karsilastirma.js");
+            if (_kapali) return;
+            _harita = await _modul.InvokeAsync<IJSObjectReference>("olustur", _element, Mevcut, Yeni);
+            if (!_kapali) await Hazir.InvokeAsync();
+        }
+        catch (Exception ex) when (ex is JSException or OperationCanceledException)
+        {
+            if (_kapali) return;
+            Logger.LogWarning(ex, "Parsel karşılaştırma haritası açılamadı.");
+            _hata = true;
+            StateHasChanged();
+        }
+        finally
+        {
+            _yukleniyor = false;
+            if (_kapali) await HaritayiKapatAsync();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _kapali = true;
+        if (!_yukleniyor) await HaritayiKapatAsync();
+    }
+
+    private async ValueTask HaritayiKapatAsync()
+    {
+        try
+        {
+            if (_harita is not null)
+            {
+                await _harita.InvokeVoidAsync("kapat");
+                await _harita.DisposeAsync();
+            }
+            if (_modul is not null) await _modul.DisposeAsync();
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or OperationCanceledException) { }
+    }
+}

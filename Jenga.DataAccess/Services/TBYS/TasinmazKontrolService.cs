@@ -134,6 +134,50 @@ namespace Jenga.DataAccess.Services.TBYS
             }
         }
 
+        private Task<bool> ParselYonetebilirAsync(CancellationToken ct) =>
+            _authContext?.HasPermissionAsync(ModuleName.TBYS, Operation.Manage, ct) ?? Task.FromResult(false);
+
+        public async Task<Result<string?>> GetDuzenlenecekParselAsync(int tasinmazId, CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                if (!await ParselYonetebilirAsync(cancellationToken))
+                    return Error.Forbidden("Parsel sınırını düzenlemek için TBYS.Manage yetkisi gerekir.");
+                await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+                var kayit = await BolgeyeGoreFiltrele(db, await YetkiliBolgelerAsync(cancellationToken))
+                    .Where(t => t.Id == tasinmazId).Select(t => new { t.ParselGeometrisiGeoJson })
+                    .SingleOrDefaultAsync(cancellationToken);
+                if (kayit is null) return Error.NotFound("Taşınmaz bulunamadı veya bölge yetkiniz yok.");
+                return Result.Success<string?>(kayit.ParselGeometrisiGeoJson);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logService.LogError($"{Source}.GetDuzenlenecekParselAsync hata.", ex);
+                return Error.Unexpected("Mevcut parsel sınırı okunamadı.");
+            }
+        }
+
+        public async Task<Result> ParselSiniriniGuncelleAsync(int tasinmazId, string? oncekiGeoJson, ParselSiniri yeni, CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                if (!await ParselYonetebilirAsync(cancellationToken))
+                    return Result.Failure(Error.Forbidden("Parsel sınırını düzenlemek için TBYS.Manage yetkisi gerekir."));
+                await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+                var sorgu = BolgeyeGoreFiltrele(db, await YetkiliBolgelerAsync(cancellationToken)).Where(t => t.Id == tasinmazId);
+                var adet = await sorgu.Where(t => t.ParselGeometrisiGeoJson == oncekiGeoJson)
+                    .ExecuteUpdateAsync(s => s.SetProperty(t => t.ParselGeometrisiGeoJson, yeni.GeoJson), cancellationToken);
+                if (adet == 1) return Result.Success();
+                if (!await sorgu.AnyAsync(cancellationToken)) return Result.Failure(Error.NotFound("Taşınmaz bulunamadı veya bölge yetkiniz yok."));
+                return Result.Failure(Error.Conflict("Parsel sınırı değişti. Güncel sınırla tekrar karşılaştırın."));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logService.LogError($"{Source}.ParselSiniriniGuncelleAsync hata.", ex);
+                return Result.Failure(Error.Unexpected("Parsel sınırı kaydedilemedi."));
+            }
+        }
+
         public async Task<Result<List<BolgePersoneli>>> GetBolgePersoneliAsync(int tasinmazId, CancellationToken cancellationToken = default)
         {
             try

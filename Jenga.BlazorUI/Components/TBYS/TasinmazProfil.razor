@@ -109,6 +109,10 @@
             </div>
         </div>
 
+        <PermissionGuard Module="ModuleName.TBYS" Operation="Operation.Manage" HideWhenUnauthorized="true">
+            <ParselSiniriDuzenle @key="t.Id" TasinmazId="t.Id" />
+        </PermissionGuard>
+
         <!-- ── ÖZET STAT SATIRI ── -->
         <div class="tp-stat-row">
             @if (t.Metrekare.HasValue || !string.IsNullOrEmpty(t.Yuzolcumu))

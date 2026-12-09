@@ -234,15 +234,55 @@ public class KontrolPlanTests
         Assert.True((await Servis(factory, new HaritaYetkisi(false, [1, 2])).GetHaritaNoktalariAsync()).IsFailure);
     }
 
+    [Fact]
+    public async Task ParselSiniri_YetkiyiBolgeyiVeOnizlenenEskiSiniriKayittaKontrolEder()
+    {
+        await using var factory = await Database.AcAsync();
+        await using (var db = factory.CreateDbContext())
+        {
+            db.Bolge_Table.Add(new Bolge { Id = 1, Adi = "Bölge", KisaAdi = "B" });
+            db.Il_Table.Add(new Il { Id = 1, BolgeId = 1, IlAdi = "Ankara" });
+            var t = await db.Tasinmaz_Table.SingleAsync();
+            t.IlId = 1;
+            t.Adres = "Kayıtlı adres";
+            await db.SaveChangesAsync();
+        }
+        async Task<ParselSiniri> KmlOku(string koordinatlar)
+        {
+            var kml = $"""<kml xmlns="http://www.opengis.net/kml/2.2"><Polygon><outerBoundaryIs><LinearRing><coordinates>{koordinatlar}</coordinates></LinearRing></outerBoundaryIs></Polygon></kml>""";
+            using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(kml));
+            return await ParselSiniri.KmlOkuAsync(stream);
+        }
+        var ilk = await KmlOku("32,39 33,39 33,40");
+        var ikinci = await KmlOku("32,39 34,39 34,40");
+        foreach (var izin in new IServiceAuthorizationContext?[] { null, new HaritaYetkisi(true, [1], Operation.View), new HaritaYetkisi(true, [2]) })
+        {
+            var servis = Servis(factory, izin);
+            Assert.True((await servis.GetDuzenlenecekParselAsync(1)).IsFailure);
+            Assert.True((await servis.ParselSiniriniGuncelleAsync(1, null, ilk)).IsFailure);
+        }
+        var yonetici = Servis(factory, new HaritaYetkisi(true, [1], Operation.Manage));
+        Assert.Null((await yonetici.GetDuzenlenecekParselAsync(1)).Value);
+        Assert.True((await yonetici.ParselSiniriniGuncelleAsync(1, null, ilk)).IsSuccess);
+        Assert.True((await yonetici.ParselSiniriniGuncelleAsync(1, null, ikinci)).IsFailure);
+        Assert.Equal(ilk.GeoJson, (await yonetici.GetDuzenlenecekParselAsync(1)).Value);
+        Assert.True((await yonetici.ParselSiniriniGuncelleAsync(1, ilk.GeoJson, ikinci)).IsSuccess);
+        await using var sonuc = factory.CreateDbContext();
+        var kayit = await sonuc.Tasinmaz_Table.SingleAsync();
+        Assert.Equal(ikinci.GeoJson, kayit.ParselGeometrisiGeoJson);
+        Assert.Equal("Kayıtlı adres", kayit.Adres);
+    }
+
     private static string KoordinatJson(string deger)
     {
         var cevaplar = new KontrolCevaplari(); cevaplar.Koy("konum_koordinat", deger); return cevaplar.ToJson();
     }
     private static TasinmazKontrol Rapor(int id, int tasinmazId, string koordinat, KontrolDurumu durum = KontrolDurumu.Taslak)
         => new() { Id = id, TasinmazId = tasinmazId, KontrolTarihi = new(2026, 1, 1), Durum = durum, CevaplarJson = KoordinatJson(koordinat) };
-    private sealed class HaritaYetkisi(bool izin, IReadOnlyList<int> bolgeler) : IServiceAuthorizationContext
+    private sealed class HaritaYetkisi(bool izin, IReadOnlyList<int> bolgeler, Operation? islem = null) : IServiceAuthorizationContext
     {
-        public Task<bool> HasPermissionAsync(ModuleName module, Operation operation, CancellationToken cancellationToken = default) => Task.FromResult(izin);
+        public Task<bool> HasPermissionAsync(ModuleName module, Operation operation, CancellationToken cancellationToken = default) =>
+            Task.FromResult(izin && module == ModuleName.TBYS && (islem is null || islem == operation));
         public Task<string?> GetUserNameAsync(CancellationToken cancellationToken = default) => Task.FromResult<string?>("Test");
         public Task<IReadOnlyList<int>> GetAuthorizedRegionIdsAsync(CancellationToken cancellationToken = default) => Task.FromResult(bolgeler);
     }

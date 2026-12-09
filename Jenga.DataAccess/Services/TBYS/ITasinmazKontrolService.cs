@@ -1,3 +1,4 @@
+using Jenga.Models.TBYS;
 using Jenga.Models.TBYS.Kontrol;
 using Jenga.Utility.Results;
 
@@ -117,6 +118,8 @@ namespace Jenga.DataAccess.Services.TBYS
     public interface ITasinmazKontrolService
     {
         Task<Result<List<TasinmazHaritaNoktasi>>> GetHaritaNoktalariAsync(CancellationToken cancellationToken = default);
+        Task<Result<string?>> GetDuzenlenecekParselAsync(int tasinmazId, CancellationToken cancellationToken = default);
+        Task<Result> ParselSiniriniGuncelleAsync(int tasinmazId, string? oncekiGeoJson, ParselSiniri yeni, CancellationToken cancellationToken = default);
         Task<Result<List<TasinmazKontrolOzet>>> GetListeAsync(int? tasinmazId = null, KontrolDurumu? durum = null, CancellationToken cancellationToken = default);
         Task<Result<TasinmazKontrol>> GetByIdAsync(int id, CancellationToken cancellationToken = default);
         Task<Result<List<TasinmazKontrolEk>>> GetEklerAsync(int kontrolId, CancellationToken cancellationToken = default);

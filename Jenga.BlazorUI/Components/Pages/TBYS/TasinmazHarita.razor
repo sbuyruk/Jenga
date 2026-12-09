@@ -29,7 +29,7 @@ else
             <div class="harita-filtreler mb-3">
                 <div>
                     <label for="harita-arama" class="form-label small">Taşınmaz ara</label>
-                    <input id="harita-arama" class="form-control form-control-sm" type="search" placeholder="Sicil no, adres, il veya ilçe…" @bind="_arama" @bind:event="oninput" @bind:after="Filtrele" />
+                    <input id="harita-arama" class="form-control form-control-sm" type="search" placeholder="Sicil no, adres, il veya ilçe…" @bind="_arama" @bind:event="oninput" @bind:after="AramayiBekletAsync" />
                 </div>
                 <div>
                     <label for="harita-cinsi" class="form-label small">Cinsi</label>
@@ -52,7 +52,7 @@ else
                         }
                     </select>
                 </div>
-                <button class="btn btn-sm btn-outline-primary" @onclick="TumunuGoster" disabled="@(_harita is null)">Tümünü Göster</button>
+                <button class="btn btn-sm btn-outline-primary" @onclick="TumunuGoster" disabled="@(!_haritaHazir)">Tümünü Göster</button>
             </div>
             <div class="d-flex justify-content-between flex-wrap gap-2 small mb-2" role="status">
                 <span><strong>@_gosterilen.Count</strong> / @_noktalar.Count taşınmaz</span>
@@ -96,6 +96,8 @@ else
     private string _arama = "", _cinsi = "", _kiraDurumu = "";
     private string? _veriHatasi, _haritaHatasi;
     private bool _loading = true, _yenile, _disposed, _haritaIslemi;
+    private bool _haritaHazir;
+    private CancellationTokenSource? _bekleyenArama;
     private ElementReference _haritaElementi;
     private IJSObjectReference? _module, _harita;
 
@@ -119,8 +121,28 @@ else
         finally { _loading = false; }
     }
 
+    private async Task AramayiBekletAsync()
+    {
+        _bekleyenArama?.Cancel();
+        using var bekleme = new CancellationTokenSource();
+        _bekleyenArama = bekleme;
+        try
+        {
+            await Task.Delay(250, bekleme.Token);
+            if (bekleme.IsCancellationRequested) return;
+            _bekleyenArama = null;
+            Filtrele();
+        }
+        catch (OperationCanceledException) when (bekleme.IsCancellationRequested) { }
+        finally
+        {
+            if (_bekleyenArama == bekleme) _bekleyenArama = null;
+        }
+    }
+
     private void Filtrele()
     {
+        _bekleyenArama?.Cancel();
         var kelimeler = KontrolFormAdimlari.AramaMetni(_arama).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         _gosterilen = _noktalar.Where(n => (_cinsi.Length == 0 || CinsKarsilastirici.Equals(n.Cinsi?.Trim(), _cinsi))
             && (_kiraDurumu.Length == 0 || n.KiraDurumu?.Trim() == _kiraDurumu)
@@ -142,18 +164,21 @@ else
         if (_disposed || _loading || _veriHatasi is not null || !_yenile || _haritaIslemi) return;
         _haritaIslemi = true;
         _yenile = false;
-        var noktalar = _gosterilen;
+        var hazirdi = _haritaHazir;
         try
         {
             _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/tasinmaz-harita.js");
             if (_disposed) return;
-            if (_harita is null) _harita = await _module.InvokeAsync<IJSObjectReference>("olustur", _haritaElementi);
+            _harita ??= await _module.InvokeAsync<IJSObjectReference>("olustur", _haritaElementi, _noktalar);
             if (_disposed) return;
-            await _harita.InvokeVoidAsync("guncelle", noktalar);
+            await _harita.InvokeVoidAsync("guncelle", _gosterilen.Select(n => n.TasinmazId).ToArray());
+            _haritaHazir = true;
+            _haritaHatasi = null;
         }
         catch (Exception ex) when (ex is JSException or OperationCanceledException)
         {
             if (_disposed) return;
+            _haritaHazir = false;
             Logger.LogWarning(ex, "Taşınmaz haritası başlatılamadı.");
             _haritaHatasi = "Harita yüklenemedi. İnternet bağlantınızı kontrol edip yeniden deneyin.";
             await InvokeAsync(StateHasChanged);
@@ -162,13 +187,14 @@ else
         {
             _haritaIslemi = false;
             if (_disposed) await KaynaklariKapatAsync();
-            else if (_yenile) await InvokeAsync(StateHasChanged);
+            else if (_yenile || hazirdi != _haritaHazir) await InvokeAsync(StateHasChanged);
         }
     }
 
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
+        _bekleyenArama?.Cancel();
         if (!_haritaIslemi) await KaynaklariKapatAsync();
     }
 
