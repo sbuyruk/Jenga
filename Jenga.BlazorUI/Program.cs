@@ -193,12 +193,13 @@ app.UseAuthorization();
 app.UseAntiforgery();
 
 app.MapStaticAssets();
-app.MapGet("/ikys/overtime/kilavuz/pdf", () =>
+static IResult GuidePdf(string fileName)
 {
-    const string fileName = "Fazla-Mesai-Kullanim-Kilavuzu.pdf";
     var stream = typeof(App).Assembly.GetManifestResourceStream(fileName)!;
     return Results.Stream(stream, "application/pdf", fileName);
-}).RequireAuthorization();
+}
+app.MapGet("/ikys/overtime/kilavuz/pdf", () => GuidePdf("Fazla-Mesai-Kullanim-Kilavuzu.pdf")).RequireAuthorization();
+app.MapGet("/ikys/leave-request-entry/kilavuz/pdf", () => GuidePdf("Izin-Talepleri-Kullanim-Kilavuzu.pdf")).RequireAuthorization();
 app.MapAuthEndpoints();
 app.MapFotoProxy();
 app.MapKontrolEkIndir();
