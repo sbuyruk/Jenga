@@ -6,6 +6,14 @@
 {
     <div class="alert alert-warning" role="alert">Parsel sınırları haritada gösterilemedi. Mevcut sınırı ve KML dosyasını kontrol edip yeniden deneyin.</div>
 }
+@if (!string.IsNullOrWhiteSpace(Mevcut))
+{
+    <div class="d-flex flex-wrap gap-2 mb-2" role="group" aria-label="Parsel haritası görünümü">
+        <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@(_harita is null)" @onclick='() => GorunumuGosterAsync("yeni")'>Yeni sınıra yakınlaş</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@(_harita is null)" @onclick='() => GorunumuGosterAsync("mevcut")'>Mevcut sınıra yakınlaş</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" disabled="@(_harita is null)" @onclick='() => GorunumuGosterAsync("ikisi")'>İkisini göster</button>
+    </div>
+}
 <div @ref="_element" class="rounded border mb-3" style="height:clamp(320px,50vh,540px)" role="region" aria-label="Mevcut ve yeni parsel sınırı karşılaştırması"></div>
 
 @code {
@@ -15,6 +23,11 @@
     private ElementReference _element;
     private IJSObjectReference? _modul, _harita;
     private bool _kapali, _yukleniyor, _hata;
+
+    private async Task GorunumuGosterAsync(string hedef)
+    {
+        if (_harita is not null && !_kapali) await _harita.InvokeVoidAsync("gorunumuGoster", hedef);
+    }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

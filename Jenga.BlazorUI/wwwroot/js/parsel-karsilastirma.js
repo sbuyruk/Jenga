@@ -21,18 +21,32 @@ export async function olustur(element, mevcutJson, yeniJson) {
             maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         }).addTo(map);
         const katmanlar = {};
-        const alan = yeni.getBounds();
+        const yeniAlan = yeni.getBounds();
+        const ortakAlan = L.latLngBounds(yeniAlan.getSouthWest(), yeniAlan.getNorthEast());
         yeni.addTo(map);
         if (mevcut) {
             mevcut.addTo(map);
-            alan.extend(mevcut.getBounds());
+            ortakAlan.extend(mevcut.getBounds());
             katmanlar['Mevcut sınır (kesikli)'] = mevcut;
         }
         katmanlar['Yeni sınır (düz)'] = yeni;
         L.control.layers({}, katmanlar, { collapsed: false }).addTo(map);
-        map.fitBounds(alan, { padding: [24, 24], maxZoom: 19 });
+        const secenekler = { padding: [24, 24], maxZoom: 19, animate: false };
+        const sigdirmaZoomu = alan => Math.min(secenekler.maxZoom, map.getBoundsZoom(alan, false, L.point(48, 48)));
+        // Yakın sınırları birlikte göster; uzak bir eski parsel yeni çizimi küçültmesin.
+        const birlikteGoster = mevcut && sigdirmaZoomu(ortakAlan) >= sigdirmaZoomu(yeniAlan) - 1;
+        map.fitBounds(birlikteGoster ? ortakAlan : yeniAlan, secenekler);
         observer.observe(element);
-        return { kapat() { observer.disconnect(); map.remove(); } };
+        return {
+            gorunumuGoster(hedef) {
+                if (hedef !== 'mevcut') yeni.addTo(map);
+                if (mevcut && hedef !== 'yeni') mevcut.addTo(map);
+                if (mevcut && map.hasLayer(mevcut)) mevcut.bringToFront();
+                const alan = hedef === 'ikisi' ? ortakAlan : hedef === 'mevcut' ? mevcut.getBounds() : yeniAlan;
+                map.fitBounds(alan, secenekler);
+            },
+            kapat() { observer.disconnect(); map.remove(); }
+        };
     } catch (error) {
         observer.disconnect();
         map.remove();
