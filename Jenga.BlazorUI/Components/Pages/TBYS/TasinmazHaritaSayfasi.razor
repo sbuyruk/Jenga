@@ -5,5 +5,10 @@
 
 <PageTitle>Taşınmaz Haritası</PageTitle>
 <PermissionGuard Module="ModuleName.TBYS" Operation="Operation.View">
-    <TasinmazHarita />
+    <TasinmazHarita @key="TasinmazId" OdakTasinmazId="TasinmazId" />
 </PermissionGuard>
+
+@code {
+    [SupplyParameterFromQuery(Name = "tasinmazId")]
+    public int? TasinmazId { get; set; }
+}

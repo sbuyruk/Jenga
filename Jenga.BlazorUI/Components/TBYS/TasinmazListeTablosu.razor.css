@@ -1,0 +1,13 @@
+.siralama-dugmesi {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: inherit;
+}
+
+.siralama-dugmesi i { font-size: .8em; }
+.siralama-dugmesi:hover, .siralama-dugmesi:focus-visible, th[aria-sort] .siralama-dugmesi {
+    color: var(--theme-accent);
+}

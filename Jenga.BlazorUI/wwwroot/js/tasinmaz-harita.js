@@ -172,7 +172,7 @@ function grupFiltresi(grup, goster) {
     };
 }
 
-export async function olustur(element, noktalar) {
+export async function olustur(element, noktalar, odakTasinmazId = null) {
     const L = await leafletYukle();
     if (!element.isConnected) throw new Error('Harita kapatıldı.');
     const map = L.map(element, { zoomControl: false, zoomSnap: 0.1 });
@@ -180,7 +180,7 @@ export async function olustur(element, noktalar) {
     const turkiyeBosluk = L.point(24, 24);
     const turkiyeyiSigdir = () => map.fitBounds(turkiyeSiniri, { padding: turkiyeBosluk, animate: false });
     const hareketTercihi = window.matchMedia('(prefers-reduced-motion: no-preference)');
-    let acilisBekliyor = hareketTercihi.matches;
+    let acilisBekliyor = odakTasinmazId == null && hareketTercihi.matches;
     if (acilisBekliyor) {
         const hedefZoom = map.getBoundsZoom(turkiyeSiniri, false, turkiyeBosluk.multiplyBy(2));
         map.setView([43, 27], Math.max(1, Math.floor(hedefZoom) - 2));
@@ -374,6 +374,7 @@ export async function olustur(element, noktalar) {
 
     const konumlar = noktalariGrupla(noktalar, n => Number.isFinite(n.enlem) && Number.isFinite(n.boylam)
         ? `${n.enlem},${n.boylam}` : null);
+    let seciliKonum, seciliParsel;
     const filtreler = [];
     for (const grup of konumlar.values()) {
         filtreler.push(grupFiltresi(grup, gorunen => {
@@ -393,7 +394,12 @@ export async function olustur(element, noktalar) {
             isaret.off('click keypress').on('click', sec).on('keypress', ({ originalEvent }) => {
                 if (originalEvent.key === 'Enter') sec();
             });
-            return () => kontrolKatmani.removeLayer(isaret);
+            const hedef = odakTasinmazId != null && gorunen.some(n => n.tasinmazId === odakTasinmazId);
+            if (hedef) seciliKonum = sec;
+            return () => {
+                if (hedef) seciliKonum = null;
+                kontrolKatmani.removeLayer(isaret);
+            };
         }));
     }
 
@@ -409,11 +415,15 @@ export async function olustur(element, noktalar) {
             filtreler.push(grupFiltresi(grup, gorunen => {
                 parsel.bindPopup(() => bilgiKartlari(gorunen, merkez), { maxWidth: 320, autoPanPadding: [16, 16] })
                     .addTo(parselSinirlari);
+                const sec = () => konumaYaklas(parsel, sinir, merkez);
                 const isaret = L.marker(merkez, { ...parselSimgesi(L, gorunen), zIndexOffset: 1000 })
-                    .on('click', () => konumaYaklas(parsel, sinir, merkez));
+                    .on('click', sec);
+                const hedef = odakTasinmazId != null && gorunen.some(n => n.tasinmazId === odakTasinmazId);
+                if (hedef) seciliParsel = sec;
                 const gorunum = { sinir, isaret };
                 parselGorunumleri.add(gorunum);
                 return () => {
+                    if (hedef) seciliParsel = null;
                     parselGorunumleri.delete(gorunum);
                     parselIsaretleri.removeLayer(isaret);
                     parselSinirlari.removeLayer(parsel);
@@ -426,6 +436,13 @@ export async function olustur(element, noktalar) {
     }
 
     return {
+        seciliTasinmazaYaklas() {
+            const yaklas = seciliParsel ?? seciliKonum;
+            if (kapali || !yaklas) return false;
+            gorunumGuncellemesiniIptalEt();
+            yaklas();
+            return true;
+        },
         guncelle(tasinmazIdleri) {
             if (kapali) return;
             yaklasmayiIptalEt();

@@ -141,6 +141,7 @@
     [Parameter] public Func<TItem, IReadOnlyList<object?>>? ExportRow { get; set; }
 
     [Parameter] public int PageSize { get; set; } = 10;
+    [Parameter] public GenericTableViewState? InitialView { get; set; }
     [Parameter] public int[] PageSizeOptions { get; set; } = new[] { 5, 10, 20, 50 };
     [Parameter] public bool ShowPagination { get; set; } = true;
     [Parameter] public string TableHeight { get; set; } = "400px";
@@ -176,6 +177,7 @@
     private int boundPageSize;
 
     public string CurrentSearchText => searchText;
+    public GenericTableViewState CurrentView => new(searchText, currentPage, PageSize, sortField, sortDescending);
     public IReadOnlyList<TItem> CurrentPageItems => PagedItems.AsReadOnly();
 
     private string TableCssClass
@@ -218,6 +220,16 @@
             currentPage = 1;
             ApplyFilterSortAndPaging();
         }
+    }
+
+    protected override void OnInitialized()
+    {
+        if (InitialView is not { } view) return;
+        searchText = view.SearchText ?? string.Empty;
+        currentPage = view.Page;
+        sortField = view.SortField ?? string.Empty;
+        sortDescending = view.SortDescending;
+        if (PageSizeOptions.Contains(view.PageSize)) PageSize = view.PageSize;
     }
 
     protected override void OnParametersSet()
