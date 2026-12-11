@@ -191,12 +191,17 @@ public class KontrolPlanTests
             var t = await db.Tasinmaz_Table.SingleAsync();
             t.IlId = 1; t.EmlakSicilNo = "S-1"; t.Adres = "Test adresi"; t.Cinsi = "Mesken"; t.Ili = "Ankara"; t.Ilcesi = "Çankaya";
             t.ParselGeometrisiGeoJson = geometri;
+            t.EnvanterdeMi = 1;
             t.KiraDurumu = "Kirada";
             db.Tasinmaz_Table.AddRange(
-                new Tasinmaz { Id = 2, IlId = 1 },
-                new Tasinmaz { Id = 3, IlId = 2, ParselGeometrisiGeoJson = geometri },
-                new Tasinmaz { Id = 4, IlId = 1 },
-                new Tasinmaz { Id = 5, IlId = 1, KiraDurumu = "Kirada Değil - Yeniden İnşa", ParselGeometrisiGeoJson = geometri });
+                new Tasinmaz { Id = 2, IlId = 1, EnvanterdeMi = 1 },
+                new Tasinmaz { Id = 3, IlId = 2, EnvanterdeMi = 1, ParselGeometrisiGeoJson = geometri },
+                new Tasinmaz { Id = 4, IlId = 1, EnvanterdeMi = 1 },
+                new Tasinmaz { Id = 5, IlId = 1, EnvanterdeMi = 1, KiraDurumu = "Kirada Değil - Yeniden İnşa", ParselGeometrisiGeoJson = geometri },
+                new Tasinmaz { Id = 6, IlId = 1, EnvanterdeMi = 0, ParselGeometrisiGeoJson = geometri },
+                new Tasinmaz { Id = 7, IlId = 1, ParselGeometrisiGeoJson = geometri },
+                new Tasinmaz { Id = 8, IlId = 1 },
+                new Tasinmaz { Id = 9, IlId = 2 });
             var ilk = await db.TasinmazKontrol_Table.SingleAsync();
             ilk.KontrolTarihi = new(2020, 1, 1); ilk.CevaplarJson = KoordinatJson("38, 31");
             db.TasinmazKontrol_Table.AddRange(
@@ -207,7 +212,9 @@ public class KontrolPlanTests
                 Rapor(6, 1, "42, 35", KontrolDurumu.RevizeEdildi),
                 Rapor(7, 2, "40, 33"),
                 Rapor(8, 3, "38, 27"),
-                Rapor(9, 4, "koordinat yok"));
+                Rapor(9, 4, "koordinat yok"),
+                Rapor(11, 6, "39, 32"),
+                Rapor(12, 7, "39, 32"));
             var bozuk = Rapor(10, 1, ""); bozuk.CevaplarJson = "bozuk JSON";
             db.TasinmazKontrol_Table.Add(bozuk);
             await db.SaveChangesAsync();
@@ -230,6 +237,10 @@ public class KontrolPlanTests
         Assert.Null(sadeceParsel.KontrolId);
         Assert.Null(sadeceParsel.Enlem);
         Assert.Null(sadeceParsel.Boylam);
+        var belirsizler = await servis.GetEnvanterDurumuBelirsizTasinmazlarAsync();
+        Assert.True(belirsizler.IsSuccess);
+        Assert.Equal(new[] { 7, 8 }, belirsizler.Value.Select(t => t.Id));
+        Assert.True((await Servis(factory, new HaritaYetkisi(false, [1])).GetEnvanterDurumuBelirsizTasinmazlarAsync()).IsFailure);
         Assert.Empty((await Servis(factory, new HaritaYetkisi(true, [])).GetHaritaNoktalariAsync()).Value);
         Assert.True((await Servis(factory, new HaritaYetkisi(false, [1, 2])).GetHaritaNoktalariAsync()).IsFailure);
     }
@@ -271,6 +282,57 @@ public class KontrolPlanTests
         var kayit = await sonuc.Tasinmaz_Table.SingleAsync();
         Assert.Equal(ikinci.GeoJson, kayit.ParselGeometrisiGeoJson);
         Assert.Equal("Kayıtlı adres", kayit.Adres);
+    }
+
+    [Fact]
+    public async Task TasinmazListesiVeDetayi_TbysViewVeIlBolgeYetkisiniBirlikteUygular()
+    {
+        await using var factory = await Database.AcAsync();
+        await using (var db = factory.CreateDbContext())
+        {
+            db.Bolge_Table.AddRange(new Bolge { Id = 1, Adi = "Batı", KisaAdi = "B" }, new Bolge { Id = 2, Adi = "Doğu", KisaAdi = "D" });
+            db.Il_Table.AddRange(new Il { Id = 10, BolgeId = 1, IlAdi = "Ankara" }, new Il { Id = 20, BolgeId = 2, IlAdi = "Van" });
+            var ilk = await db.Tasinmaz_Table.SingleAsync();
+            ilk.IlId = 10;
+            ilk.EnvanterdeMi = 1;
+            ilk.Bagisci = "Eski ad";
+            ilk.SorumluBolge = "Kayıtlı bölge";
+            db.TasinmazBagisci_Table.Add(new() { Id = 10, Adi = "Gizli", Soyadi = "Bağışçı", Gizli = true });
+            db.Bagis_Table.AddRange(
+                new Bagis { Id = 1, TasinmazId = 1, BagisTarihi = new(2020, 5, 3) },
+                new Bagis { Id = 2, TasinmazId = 1, BagisciId = 10, BagisTarihi = new(2022, 4, 9), BagisYili = 2022 });
+            db.Tasinmaz_Table.AddRange(
+                new Tasinmaz { Id = 2, IlId = 20, EnvanterdeMi = 1, SorumluBolge = "Batı" },
+                new Tasinmaz { Id = 3, IlId = 10, EnvanterdeMi = 0 },
+                new Tasinmaz { Id = 4, Ili = "Ankara", EnvanterdeMi = 1 });
+            db.KiraSozlesme_Table.Add(new() { Id = 1 });
+            db.SozlesmeTasinmaz_Table.AddRange(
+                new SozlesmeTasinmaz { Id = 1, SozlesmeId = 1, TasinmazId = 1 },
+                new SozlesmeTasinmaz { Id = 2, SozlesmeId = 1, TasinmazId = 2 });
+            await db.SaveChangesAsync();
+        }
+        TbysSearchService Servis(bool izin, params int[] bolgeler) =>
+            new(factory, new NullLogService(), new HaritaYetkisi(izin, bolgeler, Operation.View));
+
+        var bati = Servis(true, 1);
+        var liste = await bati.GetTasinmazListesiAsync();
+        Assert.True(liste.IsSuccess, liste.IsFailure ? liste.Error.Message : "");
+        var satir = Assert.Single(liste.Value);
+        Assert.Equal(1, satir.Id);
+        Assert.Equal("Kayıtlı bölge", satir.SorumluBolge);
+        Assert.Equal("***", satir.Bagisci);
+        Assert.Equal("2022", satir.BagisYili);
+        Assert.Equal(new DateTime(2022, 4, 9), satir.BagisTarihi);
+        var detay = await bati.GetTasinmazDetayAsync(1);
+        Assert.True(detay.IsSuccess, detay.IsFailure ? detay.Error.Message : "");
+        Assert.Equal(1, detay.Value.Tasinmaz.Id);
+        Assert.Equal(1, Assert.Single(Assert.Single(detay.Value.Sozlesmeler).Tasinmazlar).Id);
+        Assert.True((await bati.GetTasinmazDetayAsync(2)).IsFailure);
+        Assert.True((await bati.GetTasinmazDetayAsync(4)).IsFailure);
+        Assert.Equal(2, (await Servis(true, 1, 2).GetTasinmazListesiAsync()).Value.Count);
+        Assert.Empty((await Servis(true).GetTasinmazListesiAsync()).Value);
+        Assert.True((await Servis(false, 1).GetTasinmazListesiAsync()).IsFailure);
+        Assert.True((await Servis(false, 1).GetTasinmazDetayAsync(1)).IsFailure);
     }
 
     private static string KoordinatJson(string deger)
@@ -368,7 +430,7 @@ public class KontrolPlanTests
     {
         protected override void OnModelCreating(ModelBuilder builder)
         {
-            var types = new[] { typeof(Tasinmaz), typeof(TasinmazKontrol), typeof(TasinmazKontrolPlani), typeof(TasinmazKontrolEk), typeof(Il), typeof(Bolge), typeof(KiraSozlesme), typeof(Kiraci), typeof(SozlesmeTasinmaz) };
+            var types = new[] { typeof(Tasinmaz), typeof(TasinmazKontrol), typeof(TasinmazKontrolPlani), typeof(TasinmazKontrolEk), typeof(Il), typeof(Bolge), typeof(KiraSozlesme), typeof(Kiraci), typeof(SozlesmeTasinmaz), typeof(OdemePlani), typeof(Bagis), typeof(TasinmazBagisci) };
             foreach (var type in builder.Model.GetEntityTypes().Select(x => x.ClrType).Where(t => !types.Contains(t)).ToArray())
                 builder.Ignore(type);
             builder.Entity<KiraSozlesme>().Property(s => s.TeminatAciklama).HasColumnType("TEXT");

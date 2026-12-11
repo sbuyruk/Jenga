@@ -1,5 +1,7 @@
 using System.Reflection;
 using System.Text.RegularExpressions;
+using Jenga.BlazorUI.Components.Common;
+using Jenga.BlazorUI.Services.Common;
 using Jenga.BlazorUI.Components.Pages.TBYS;
 using Jenga.BlazorUI.Components.Pages.TBYS.Kontrol;
 using Jenga.DataAccess.Services.TBYS;
@@ -173,8 +175,43 @@ public class TasinmazHaritaTests
         });
     }
 
-    private static ServiceProvider Services(Result<List<TasinmazHaritaNoktasi>> sonuc, IJSRuntime? js = null) => new ServiceCollection().AddLogging()
-        .AddSingleton(KontrolListeTests.Fake<ITasinmazKontrolService>.Olustur((ad, _) => ad == "GetHaritaNoktalariAsync" ? Task.FromResult(sonuc) : throw new InvalidOperationException(ad)))
+    [Fact]
+    public async Task Harita_EnvanterDurumuBelirsizKayitlariTekTiklaPenceredeGosterir()
+    {
+        var sorguSayisi = 0;
+        using var services = Services(Result<List<TasinmazHaritaNoktasi>>.Success([]), belirsizleriGetir: () =>
+        {
+            sorguSayisi++;
+            return Task.FromResult(Result<List<EnvanterDurumuBelirsizTasinmaz>>.Success([
+                new(8, "S-8", "Tarla", "Ankara", "Polatlı", "Test adresi")
+            ]));
+        });
+        await using var renderer = new KontrolListeTests.TestRenderer(services, services.GetRequiredService<ILoggerFactory>());
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var harita = renderer.BeginRenderingComponent(typeof(TasinmazHarita), ParameterView.Empty);
+            var pencere = renderer.BeginRenderingComponent(typeof(ModalComponent), ParameterView.Empty);
+            await Task.WhenAll(harita.QuiescenceTask, pencere.QuiescenceTask);
+            Assert.Equal(0, sorguSayisi);
+            var dugme = renderer.DugmeBul(0, "Envanter durumu belirtilmemiş taşınmazlar");
+            Assert.NotNull(dugme);
+            await renderer.DispatchEventAsync(dugme.Value, null, new MouseEventArgs());
+            Assert.Equal(1, sorguSayisi);
+            Assert.Contains("role=\"dialog\"", pencere.ToHtmlString());
+            Assert.Contains("S-8", pencere.ToHtmlString());
+            Assert.DoesNotContain("S-8", harita.ToHtmlString());
+        });
+    }
+
+    private static ServiceProvider Services(Result<List<TasinmazHaritaNoktasi>> sonuc, IJSRuntime? js = null,
+        Func<Task<Result<List<EnvanterDurumuBelirsizTasinmaz>>>>? belirsizleriGetir = null) => new ServiceCollection().AddLogging()
+        .AddSingleton<IModalService, ModalService>()
+        .AddSingleton(KontrolListeTests.Fake<ITasinmazKontrolService>.Olustur((ad, _) => ad switch
+        {
+            nameof(ITasinmazKontrolService.GetHaritaNoktalariAsync) => Task.FromResult(sonuc),
+            nameof(ITasinmazKontrolService.GetEnvanterDurumuBelirsizTasinmazlarAsync) when belirsizleriGetir != null => belirsizleriGetir(),
+            _ => throw new InvalidOperationException(ad)
+        }))
         .AddSingleton<IJSRuntime>(js ?? new NullJS()).BuildServiceProvider();
 
     private sealed class HaritaJS : IJSRuntime, IJSObjectReference

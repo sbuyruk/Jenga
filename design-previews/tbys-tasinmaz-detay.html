@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taşınmaz Detayı · TBYS</title>
+<style>
+:root{--ink:#173c32;--muted:#53695e;--rule:#d8e1d8;--gold:#ebcc88;--paper:#f5f6f1;--forest:#163f33}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.5 'Segoe UI',Arial,sans-serif}
+.wrap{width:min(1216px,92%);margin:auto}
+header{background:var(--forest);color:#fff}
+.mast,.location,.action,.mast-logo,.crumb,.status{display:flex;align-items:center}
+.mast{height:66px;gap:13px}
+.icon{width:20px;height:20px;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.mast-logo{gap:12px;font-size:23px;letter-spacing:.04em;font-weight:700}
+.mast-logo .icon{color:var(--gold);width:32px;height:32px}
+.system{border-left:1px solid #719184;padding-left:14px;color:#d8e7db;font-size:13px}
+.demo{margin-left:auto;color:#e5eddf;font-size:12px}.demo::before,.status::before{content:'';width:6px;height:6px;border-radius:50%;display:inline-block;background:var(--gold);margin-right:8px}
+.crumb{padding:20px 0;gap:10px;font-size:13px;color:var(--muted);flex-wrap:wrap}
+a{color:inherit}.crumb a{text-underline-offset:3px}.crumb span{color:#829287}
+button{font:inherit;cursor:pointer}a:focus-visible,button:focus-visible{outline:3px solid #a8751a;outline-offset:3px}
+h1,h2,p,figure,dl,dd{margin:0}
+.hero{display:grid;grid-template-columns:1.2fr 1fr;border-radius:15px;overflow:hidden;border:1px solid #bbcbbf}
+.identity{background:#214d3e;color:white;padding:30px 35px}
+.ref,.sheet-label,.kicker{font:600 11px/1.5 'Segoe UI',sans-serif;letter-spacing:.13em;text-transform:uppercase}
+.ref{color:#eed39a;display:flex;align-items:center;gap:10px}.ref::before{content:'';height:1px;width:24px;background:#dbbb7b}
+h1{font:normal clamp(36px,4vw,54px)/1.16 Georgia,serif;letter-spacing:-.04em;margin:11px 0 10px}
+.location{gap:7px;color:#e2eae3;font-size:14px}.location .icon{width:16px;height:16px}
+.hero-foot{display:flex;align-items:center;gap:14px;margin-top:24px;font-size:13px}
+.status{border-radius:99px;font-size:12px;font-weight:600;background:#e1ecda;color:#23523b;padding:4px 11px}.status::before{background:currentColor;margin-right:6px}.vacant{background:#f7e5bf;color:#6b501f}
+.registry{color:#d6e4d7;border-left:1px solid #708c79;padding-left:14px}
+.plan{position:relative;isolation:isolate;min-height:190px;background:#e8ecde}
+.plan svg.map{position:absolute;width:100%;height:100%}
+.sheet-label,.north,.parcel-id{position:absolute;background:#fbfcf4ed;color:#435749}
+.sheet-label{left:16px;bottom:13px;padding:4px 8px;border:1px solid #bac9b5;border-radius:4px;letter-spacing:.07em;font-size:10px}
+.north{right:15px;top:12px;display:grid;justify-items:center;border-radius:16px;padding:4px 8px;font:600 10px/1.1 'Segoe UI',sans-serif}
+.parcel-id{left:50%;top:52%;transform:translate(-50%,-50%);padding:5px 10px;background:#214d3e;color:white;border-radius:4px;font:bold 13px/1.4 monospace;white-space:nowrap}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);margin:17px 0 24px;background:white;border:1px solid var(--rule);border-radius:12px;padding:17px 0}
+.metrics div{padding:0 24px}.metrics div+div{border-left:1px solid var(--rule)}
+dt{font-size:13px;color:var(--muted)}dd{font-weight:600}.metrics dd{font-size:23px;letter-spacing:-.04em;margin-top:2px}
+.grid{display:grid;grid-template-columns:1.45fr 1fr;gap:18px;margin-bottom:28px}
+.card{background:white;border:1px solid var(--rule);border-radius:13px;overflow:hidden}
+.card h2{font-size:19px;letter-spacing:-.025em;display:flex;align-items:center;gap:10px;margin:20px 23px 17px}
+.card h2 .icon{color:#5d785e}
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:0 28px;padding:0 23px 12px}
+.facts div{border-top:1px solid var(--rule);padding:10px 0}.facts dd{margin-top:2px}
+.rental{padding:0 23px 18px}.rent-amount{background:#f1f4ea;border-left:3px solid #8b9c71;border-radius:0 7px 7px 0;padding:12px 16px;margin-bottom:8px}
+.rent-amount strong{display:block;font:normal 32px/1.25 Georgia,serif;margin-top:3px}
+.kicker{font-size:10px;color:#54694f}
+.rental dl div{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--rule)}.rental dl div:last-child{border:0}
+.actions{display:flex;align-items:center;justify-content:space-between;margin:0 0 26px}
+.action{gap:8px;border:1px solid #c0cfc3;border-radius:6px;text-decoration:none;padding:8px 12px;background:#fff;color:var(--ink);font-size:13px;font-weight:600}.action:hover{background:#ebf0e7}.action .icon{width:16px;height:16px}
+[hidden]{display:none!important}
+@media(max-width:720px){.wrap{width:94%}.identity{padding:22px 18px}.hero{grid-template-columns:1fr}.plan{min-height:145px}.grid{grid-template-columns:1fr;gap:12px}.metrics{grid-template-columns:1fr 1fr;padding:0}.metrics div{padding:10px 16px}.metrics div:nth-child(3){border-left:0}.metrics div:nth-child(n+3){border-top:1px solid var(--rule)}.metrics dd{font-size:20px}.system{max-width:148px;font-size:11px}.mast{gap:9px}.crumb{padding:14px 0}.hero-foot{margin-top:14px}.facts{column-gap:14px}}
+@media print{header,.crumb,.actions{display:none}.wrap{width:100%}body{background:white}.hero,.card,.metrics{break-inside:avoid}*{print-color-adjust:exact}.hero{margin-top:10px}}
+</style>
+</head>
+<body>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden"><defs>
+ <symbol id="layers" viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
+ <symbol id="pin" viewBox="0 0 24 24"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+ <symbol id="deed" viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5zM14 3v5h5M8 11h8m-8 4h5"/></symbol>
+ <symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="9" r="4.5"/><path d="m11.5 12.5 8 8 2-2-2-2 1-1-2-2-1 1"/></symbol>
+ <symbol id="arrow" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+ <symbol id="print" viewBox="0 0 24 24"><path d="M7 8V3h10v5M7 17H4V9h16v8h-3M7 14h10v7H7zM17 11h1"/></symbol>
+</defs></svg>
+<header><div class="wrap mast"><span class="mast-logo"><svg class="icon" aria-hidden="true"><use href="#layers"/></svg>TBYS</span><span class="system">Taşınmaz Bilgi Yönetim Sistemi</span><span class="demo">Örnek veri</span></div></header>
+<main class="wrap">
+<nav class="crumb" aria-label="Sayfa konumu">TBYS <span>/</span> Envanter <span>/</span> <a href="tbys-tasinmaz-listesi.html">Taşınmaz Listesi</a> <span>/</span> <b id="crumbId">Taşınmaz detayı</b></nav>
+<article id="record" hidden>
+ <section class="hero" aria-labelledby="name">
+  <div class="identity"><div class="ref" id="ref"></div><h1 id="name"></h1><p class="location"><svg class="icon" aria-hidden="true"><use href="#pin"/></svg><span id="where"></span></p><div class="hero-foot"><span class="status" id="state"></span><span class="registry">Vakıf envanterinde</span></div></div>
+  <figure class="plan" aria-label="Seçili parselin temsili krokisi">
+   <svg class="map" viewBox="0 0 540 235" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs><pattern id="grid" width="14" height="14" patternUnits="userSpaceOnUse"><path d="M14 0H0v14" fill="none" stroke="#94a995" opacity=".24"/></pattern><pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(30)"><rect width="8" height="8" fill="#cbd9b8"/><path d="M0 0v8" stroke="#8ca57e" stroke-width="2"/></pattern></defs>
+    <rect width="540" height="235" fill="url(#grid)"/>
+    <g transform="rotate(-14 270 117)" stroke="#a0b29c" fill="#dce4d3" fill-opacity=".7" stroke-width="1.2">
+     <path d="M-40-90H86V56H-40zM91-90h103V56H91zM200-90h123V56H200zM329-90h118V56H329zM454-90h125V56H454zM-40 72H84v99H-40zM90 72h103v99H90zM339 72h108v99H339zM454 72h125v99H454zM-45 189H84v130H-45zM90 189h103v130H90zM200 189h130v130H200zM337 189h110v130H337zM454 189h126v130H454z"/>
+     <path d="M200 72h130v99H200z" fill="url(#hatch)" fill-opacity="1" stroke="#45674c" stroke-width="2.3"/>
+     <g fill="#f9fbef" stroke="#49674c"><circle cx="200" cy="72" r="3.2"/><circle cx="330" cy="72" r="3.2"/><circle cx="330" cy="171" r="3.2"/><circle cx="200" cy="171" r="3.2"/></g>
+    </g>
+   </svg>
+   <span class="north" aria-label="Kuzey">K<svg width="12" height="17" viewBox="0 0 12 17" aria-hidden="true"><path fill="#365a46" d="m6 1 5 15-5-4-5 4z"/></svg></span>
+   <span class="parcel-id" id="parcel"></span><figcaption class="sheet-label">Temsili parsel krokisi</figcaption>
+  </figure>
+ </section>
+ <dl class="metrics" id="metrics" aria-label="Taşınmaz özeti"></dl>
+ <div class="grid">
+  <section class="card"><h2><svg class="icon" aria-hidden="true"><use href="#deed"/></svg>Tapu ve mülkiyet</h2><dl class="facts" id="deedFacts"></dl></section>
+  <section class="card"><h2><svg class="icon" aria-hidden="true"><use href="#key"/></svg>Kira bilgileri</h2><div class="rental"><div class="rent-amount"><span class="kicker" id="rentLabel"></span><strong id="amount"></strong></div><dl id="rentFacts"></dl></div></section>
+ </div>
+</article>
+<section id="missing" hidden><h1>Taşınmaz bulunamadı</h1><p>Bu sicil numarası örnek envanterde yer almıyor.</p></section>
+<div class="actions"><a class="action" href="tbys-tasinmaz-listesi.html"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>Listeye dön</a><button id="printButton" hidden class="action" type="button"><svg class="icon" aria-hidden="true"><use href="#print"/></svg>Yazdır</button></div>
+</main>
+<script src="tbys-ornek-kayitlar.js"></script>
+<script>
+'use strict';
+const id = new URLSearchParams(location.search).get('id') ?? 'TB-001';
+const row = records.find(item => item.id === id);
+const get = key => document.getElementById(key);
+function fields(target, entries) {
+ for (const [label, value] of entries) {
+  const pair = document.createElement('div');
+  const term = document.createElement('dt');
+  const description = document.createElement('dd');
+  term.textContent = label;
+  description.textContent = value;
+  pair.append(term, description);
+  get(target).append(pair);
+ }
+}
+// Her sicil için örnek edinim, değerleme ve sözleşme bilgileri.
+const details = {
+ 'TB-001':['14.05.2019',7450000,28500,'01.09.2026','31.08.2027'],
+ 'TB-002':['18.02.2017',9800000,45000,'01.03.2026','28.02.2027'],
+ 'TB-003':['09.06.2021',6200000],
+ 'TB-004':['12.11.2018',2800000,7500,'01.01.2026','31.12.2026'],
+ 'TB-005':['24.04.2015',4250000],
+ 'TB-006':['07.08.2020',6700000,32000,'01.08.2026','31.07.2027'],
+ 'TB-007':['21.09.2016',8100000,34000,'01.06.2026','31.05.2027'],
+ 'TB-008':['30.07.2020',3900000],
+ 'TB-009':['11.10.2018',3200000],
+ 'TB-010':['03.03.2022',3650000,17500,'01.10.2026','30.09.2027']
+};
+if (row) {
+ const [acquired, marketValue, rent, start, end] = details[row.id];
+ const isUnit = row.type === 'Mesken' || row.type === 'Dükkân';
+ const number = new Intl.NumberFormat('tr-TR');
+ const money = value => number.format(value)+' ₺';
+ const title = row.quarter+' · '+row.type;
+ document.title = title+' · '+row.id+' · TBYS';
+ get('crumbId').textContent = row.id;
+ get('ref').textContent = 'Emlak sicil no  /  '+row.id;
+ get('name').textContent = title;
+ get('where').textContent = [row.city,row.district,row.quarter+' Mahallesi'].join('  /  ');
+ get('state').textContent = row.rent;
+ get('state').classList.toggle('vacant',!rent);
+ get('parcel').textContent = row.block+' / '+row.parcel;
+ fields('metrics',[['Yüzölçümü',number.format(row.area)+' m²'],['Vakıf hissesi','1 / 1'],['Edinme şekli','Bağış'],['Yaklaşık piyasa değeri',money(marketValue)]]);
+ fields('deedFacts',[['Ada no',row.block],['Parsel no',row.parcel],['Mülkiyet şekli',isUnit?'Kat mülkiyeti':'Müstakil mülkiyet'],['Taşınmaz cinsi',row.type],['Tapu tarihi',acquired],['Mahalle',row.quarter]]);
+ get('rentLabel').textContent = rent?'Aylık kira bedeli':'Sözleşme durumu';
+ get('amount').textContent = rent?money(rent):'Aktif sözleşme yok';
+ fields('rentFacts',rent?[['Sözleşme başlangıcı',start],['Sözleşme bitişi',end],['Ödeme dönemi','Aylık']]:[['Kira durumu',row.rent],['Kiralamaya uygunluk','Uygun']]);
+ get('record').hidden = false;
+ get('printButton').hidden = false;
+ get('printButton').addEventListener('click',() => window.print());
+} else {
+ get('missing').hidden = false;
+}
+</script>
+</body>
+</html>

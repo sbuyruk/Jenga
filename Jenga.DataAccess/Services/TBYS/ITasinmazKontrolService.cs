@@ -4,6 +4,8 @@ using Jenga.Utility.Results;
 
 namespace Jenga.DataAccess.Services.TBYS
 {
+    public sealed record EnvanterDurumuBelirsizTasinmaz(int Id, string? EmlakSicilNo, string? Cinsi, string? Ili, string? Ilcesi, string? Adres);
+
     public sealed class TasinmazHaritaNoktasi
     {
         public int TasinmazId { get; set; }
@@ -118,6 +120,7 @@ namespace Jenga.DataAccess.Services.TBYS
     public interface ITasinmazKontrolService
     {
         Task<Result<List<TasinmazHaritaNoktasi>>> GetHaritaNoktalariAsync(CancellationToken cancellationToken = default);
+        Task<Result<List<EnvanterDurumuBelirsizTasinmaz>>> GetEnvanterDurumuBelirsizTasinmazlarAsync(CancellationToken cancellationToken = default);
         Task<Result<string?>> GetDuzenlenecekParselAsync(int tasinmazId, CancellationToken cancellationToken = default);
         Task<Result> ParselSiniriniGuncelleAsync(int tasinmazId, string? oncekiGeoJson, ParselSiniri yeni, CancellationToken cancellationToken = default);
         Task<Result<List<TasinmazKontrolOzet>>> GetListeAsync(int? tasinmazId = null, KontrolDurumu? durum = null, CancellationToken cancellationToken = default);

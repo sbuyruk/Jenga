@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Taşınmaz Listesi · TBYS</title>
+<style>
+:root{color-scheme:light;--ink:#17372e;--muted:#536a61;--line:#d8e2da;--green:#18533e;--paper:#f4f6f1}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.45 'Segoe UI',Arial,sans-serif}
+button,input,select{font:inherit;color:inherit}
+button,select{cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #bd862c;outline-offset:2px}
+.wrap{width:min(1216px,92%);margin:auto}
+header{background:#153f33;color:white}
+.mast{min-height:66px;display:flex;align-items:center;gap:13px}
+.logo{width:32px;height:32px;color:#e5c37e}
+.mast strong{font-size:23px;letter-spacing:.04em}
+.system{font-size:13px;border-left:1px solid #6f9082;padding-left:14px;color:#d8e7db}
+.demo{margin-left:auto;font-size:12px;color:#e4eadf;display:flex;align-items:center;gap:8px}
+.demo:before{content:'';width:6px;height:6px;background:#e9c97d;border-radius:50%}
+.crumb{color:var(--muted);font-size:13px;padding:24px 0 19px}
+.crumb span{margin:0 9px;color:#81988b}
+.hero{position:relative;isolation:isolate;overflow:hidden;background:#e6edde;border:1px solid #d2ddca;border-radius:16px;padding:26px 32px 25px}
+h1,h2,p{margin:0}
+h1{font:normal clamp(37px,4vw,55px)/1.1 Georgia,'Times New Roman',serif;letter-spacing:-.045em}
+.hero p{margin-top:10px;color:#486052;font-size:14px}
+.cadastre{position:absolute;z-index:-1;right:0;top:0;height:100%;width:36%;mask-image:linear-gradient(90deg,transparent,#000 22%)}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);margin:17px 0 26px;background:#fff;border:1px solid var(--line);border-radius:13px;padding:19px 0}
+.metric{padding:0 23px;display:grid;grid-template-columns:40px 1fr;align-items:center;column-gap:13px}
+.metric+.metric{border-left:1px solid var(--line)}
+.icon{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;display:inline-block;vertical-align:middle;flex:none}
+.tile,.type-icon{display:grid;place-items:center;border-radius:11px}
+.tile{grid-row:span 2;width:40px;height:40px;background:#e9f1e8;color:#42714d}
+.amber{background:#faf1de;color:#926723}.blue{background:#e9f1f5;color:#426b81}.mauve{background:#f1edf6;color:#736084}
+.metric small{color:var(--muted);font-size:12px}
+.metric b{font-size:24px;line-height:1.2;letter-spacing:-.045em;font-variant-numeric:tabular-nums}
+.metric b em{font-size:14px;font-style:normal;font-weight:500;letter-spacing:0}
+.panel{border:1px solid var(--line);background:#fff;border-radius:14px;overflow:hidden;margin-bottom:32px}
+.panel-top,.tools,.foot{display:flex;align-items:center;gap:12px;padding:17px 22px}
+.panel-top{padding-bottom:0}
+h2{font-size:20px;letter-spacing:-.03em}
+button,select,.search{border:1px solid #cdd8ce;border-radius:7px;background:#fff}
+button,select{min-height:37px}
+.export{margin-left:auto;background:var(--green);color:white;border-color:var(--green);padding:0 14px;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600}
+.export:hover{background:#103e2d}
+.search{display:flex;align-items:center;gap:9px;flex:1;max-width:440px;padding:0 10px;color:var(--muted)}
+.search input{width:100%;min-width:0;border:0;background:transparent;min-height:38px;font-size:14px}
+select{height:40px;padding:0 10px;font-size:13px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:left;font-size:14px}
+th{font-size:12px;color:#506456;font-weight:600;background:#f1f5ef;border-block:1px solid var(--line);padding:10px 12px}
+td{padding:12px;border-bottom:1px solid #e6ece5}
+td:first-child,th:first-child{padding-left:22px}
+td:last-child{padding-right:18px}
+tbody tr:hover{background:#f9fbf7}
+.prop{display:flex;align-items:center;gap:12px}
+.type-icon{width:38px;height:38px;background:#ecf0e7;color:#526c4b}
+.type-icon.t1{background:#eaf0f4;color:#456b81}.type-icon.t2{background:#faf1de;color:#8a692e}.type-icon.t3{background:#f3eae5;color:#936548}
+td small{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.status{display:inline-flex;align-items:center;gap:6px;border-radius:20px;font-size:12px;font-weight:600;padding:4px 10px;background:#e4f2e9;color:#286045}
+.status:before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+.vacant{background:#fcf0d8;color:#845e18}
+.details{border:0;background:transparent;display:grid;place-items:center;width:34px;color:#4d6959}
+.details:hover{background:#eaf1e8}
+.foot{justify-content:space-between;font-size:13px;color:var(--muted)}
+.pages{display:flex;align-items:center;gap:8px}.pages button{min-height:30px;width:32px}.pages button:disabled{opacity:.35;cursor:default}
+.empty{text-align:center;padding:30px;white-space:normal}
+.prop-link{color:inherit;text-decoration:none}.prop-link:hover b{text-decoration:underline}tr[data-detail]{cursor:pointer}
+@media(max-width:900px){.metric{grid-template-columns:1fr;padding:0 16px}.tile{display:none}.cadastre{opacity:.65}.wrap{width:94%}}
+@media(max-width:640px){.system{max-width:150px;font-size:11px}.mast{gap:9px}.wrap{width:94%}.crumb{padding:15px 0}.hero{padding:22px 18px}.hero p{max-width:72%}.cadastre{width:35%;opacity:.45}.metrics{grid-template-columns:1fr 1fr;padding:5px 0;margin:12px 0}.metric{padding:10px 16px}.metric:nth-child(3){border-left:0}.metric:nth-child(n+3){border-top:1px solid var(--line)}.panel-top,.tools,.foot{padding:14px}.panel-top{padding-bottom:0}.tools{flex-wrap:wrap;gap:8px}.search{flex:1 0 100%;max-width:none}select{flex:1;min-width:0}.demo{font-size:11px}.panel h2{font-size:17px}td:first-child,th:first-child{padding-left:14px}}
+</style>
+</head>
+<body>
+<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="layers" viewBox="0 0 24 24"><path d="m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
+<symbol id="building" viewBox="0 0 24 24"><path d="M3 21h18M5 21V3h11v18m0-13h4v13M8 7h1m3 0h1m-5 4h1m3 0h1m-5 4h1m3 0h1m-4 6v-3h3v3"/></symbol>
+<symbol id="shop" viewBox="0 0 24 24"><path d="m3 9 2-5h14l2 5v2q-2 4-5 0-2 4-4 0-2 4-4 0-3 4-5 0zm2 5v6h14v-6m-9 6v-5h4v5"/></symbol>
+<symbol id="land" viewBox="0 0 24 24"><path d="m2 16 7-10 13 3-7 11zM6 11l13 3m-6-7-7 10"/></symbol>
+<symbol id="field" viewBox="0 0 24 24"><path d="M2 20q10-10 20 0M6 20l3-3m2 3 2-2m0-3V5m0 5q-6 0-6-6 6 0 6 6zm0 3q6 0 6-6-6 0-6 6z"/></symbol>
+<symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="9" r="4.5"/><path d="m11.5 12.5 8 8 2-2-2-2 1-1-2-2-1 1"/></symbol>
+<symbol id="pin" viewBox="0 0 24 24"><path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+<symbol id="area" viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5m4 1 10-9m-4 0h4v4"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></symbol>
+<symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+</defs></svg>
+<header><div class="wrap mast"><svg class="logo" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><use href="#layers"/></svg><strong>TBYS</strong><span class="system">Taşınmaz Bilgi Yönetim Sistemi</span><span class="demo">Örnek veri</span></div></header>
+<main class="wrap">
+<div class="crumb">TBYS <span>/</span> Envanter <span>/</span> Taşınmaz Listesi</div>
+<section class="hero"><h1>Taşınmaz Listesi</h1><p>Vakıf taşınmazlarının konum, tapu ve kira bilgileri</p>
+<svg class="cadastre" aria-hidden="true" viewBox="0 0 420 145" preserveAspectRatio="xMidYMid slice">
+<defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(28)"><rect width="6" height="6" fill="#d4dfc7"/><path d="M0 0v6" stroke="#a5b897" stroke-width="2"/></pattern></defs>
+<g transform="rotate(-17 200 60)" stroke="#a7b9a1" stroke-width="1" fill="#e1e9d8"><path d="M-20-40h146V45H-20zM132-40h68v85h-68zM206-40h80v85h-80zM292-40h160v85H292zM-20 54h76v59h-76zM63 54h63v59H63zM132 54h68v59h-68zM206 54h80v59h-80zM292 54h58v59h-58zM356 54h96v59h-96zM-20 120h146v80H-20zM132 120h154v80H132zM292 120h160v80H292z"/><path d="M206 54h80v59h-80z" fill="url(#hatch)" stroke="#637e60" stroke-width="2"/><g fill="#6a7f64" stroke="none" font-family="monospace" font-size="9"><text x="220" y="89">218 / 7</text><text x="142" y="81">218 / 6</text><text x="215" y="23">217 / 3</text></g></g></svg></section>
+<section class="metrics" aria-label="Envanter özeti" id="metrics"></section>
+<section class="panel" aria-labelledby="listTitle"><div class="panel-top"><h2 id="listTitle">Taşınmaz kayıtları</h2><button class="export" id="export"><svg class="icon" aria-hidden="true"><use href="#download"/></svg>CSV indir</button></div>
+<div class="tools"><label class="search"><svg class="icon" aria-hidden="true"><use href="#search"/></svg><input type="search" id="query" aria-label="Taşınmaz ara" placeholder="Sicil no, mahalle veya ilçe ara…"></label>
+<select id="city" aria-label="İle göre filtrele"><option value="">Tüm iller</option></select><select id="rent" aria-label="Kira durumuna göre filtrele"><option value="">Tüm kira durumları</option><option>Kirada</option><option>Boş</option></select></div>
+<div class="scroll" role="region" aria-label="Taşınmaz listesi" tabindex="0"><table><thead><tr><th>Taşınmaz / Sicil no</th><th>İl / İlçe</th><th>Ada / Parsel</th><th class="num">Yüzölçümü</th><th>Kira durumu</th><th aria-label="Detay"></th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="foot"><span id="count" role="status"></span><div class="pages"><button id="prev" aria-label="Önceki sayfa">‹</button><span id="page"></span><button id="next" aria-label="Sonraki sayfa">›</button></div></div>
+</section></main>
+<script src="tbys-ornek-kayitlar.js"></script>
+<script>
+'use strict';
+const types = {Mesken:['building','t1'],Dükkân:['shop','t3'],Arsa:['land','t2'],Tarla:['field','']};
+const get = id => document.getElementById(id);
+const icon = id => '<svg class="icon" aria-hidden="true"><use href="#'+id+'"/></svg>';
+const number = new Intl.NumberFormat('tr-TR');
+const cities = [...new Set(records.map(row => row.city))].sort((a,b) => a.localeCompare(b,'tr'));
+cities.forEach(city => get('city').add(new Option(city,city)));
+const metrics = [
+ ['layers','','Toplam taşınmaz',records.length,''],
+ ['key','amber','Kiradaki taşınmaz',records.filter(row => row.rent==='Kirada').length,''],
+ ['pin','blue','İl sayısı',cities.length,''],
+ ['area','mauve','Toplam yüzölçümü',records.reduce((sum,row) => sum+row.area,0),'m²']
+];
+get('metrics').innerHTML = metrics.map(([glyph,color,label,value,unit]) =>
+ '<div class="metric"><span class="tile '+color+'">'+icon(glyph)+'</span><small>'+label+'</small><b>'+number.format(value)+' <em>'+unit+'</em></b></div>'
+).join('');
+const normalize = text => text.toLocaleLowerCase('tr').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replaceAll('ı','i');
+const size = 5;
+let page = 1;
+let filtered = [];
+function render(){
+ const term = normalize(get('query').value.trim());
+ filtered = records.filter(row => (!get('city').value || row.city===get('city').value)
+   && (!get('rent').value || row.rent===get('rent').value)
+   && normalize([row.id,row.type,row.city,row.district,row.quarter].join(' ')).includes(term));
+ const totalPages = Math.max(1,Math.ceil(filtered.length/size));
+ const from = (page-1)*size;
+ get('rows').innerHTML = filtered.slice(from,from+size).map(row => {
+   const [glyph,color] = types[row.type];
+   const url = 'tbys-tasinmaz-detay.html?id='+encodeURIComponent(row.id);
+   return '<tr data-detail="'+url+'"><td><a class="prop prop-link" href="'+url+'"><span class="type-icon '+color+'">'+icon(glyph)+'</span><div><b>'+row.type+'</b><small>'+row.id+'</small></div></a></td>'
+    +'<td><b>'+row.city+' / '+row.district+'</b><small>'+row.quarter+' Mahallesi</small></td>'
+    +'<td>'+row.block+' / '+row.parcel+'</td><td class="num">'+number.format(row.area)+' m²</td>'
+    +'<td><span class="status '+(row.rent==='Boş'?'vacant':'')+'">'+row.rent+'</span></td>'
+    +'<td><span class="details" aria-hidden="true">'+icon('arrow')+'</span></td></tr>';
+ }).join('') || '<tr><td class="empty" colspan="6">Aramanıza uygun taşınmaz bulunamadı.</td></tr>';
+ get('count').textContent = filtered.length ? filtered.length+' kayıttan '+(from+1)+'–'+Math.min(from+size,filtered.length)+' arası gösteriliyor' : '0 kayıt';
+ get('page').textContent = page+' / '+totalPages;
+ get('prev').disabled = page===1;
+ get('next').disabled = page>=totalPages;
+ get('export').disabled = !filtered.length;
+}
+for (const id of ['query','city','rent']) get(id).addEventListener(id==='query'?'input':'change',() => {page=1;render()});
+get('prev').onclick = () => {page--;render()};
+get('next').onclick = () => {page++;render()};
+get('rows').onclick = event => {
+ const row = event.target.closest('tr[data-detail]');
+ if(row && !event.target.closest('a') && !window.getSelection()?.toString()) location.href=row.dataset.detail;
+};
+get('export').onclick = () => {
+ const csv = [['Sicil no','Cinsi','İl','İlçe','Mahalle','Ada','Parsel','Yüzölçümü (m²)','Kira durumu'],
+  ...filtered.map(row => [row.id,row.type,row.city,row.district,row.quarter,row.block,row.parcel,row.area,row.rent])];
+ const url = URL.createObjectURL(new Blob(['\uFEFF'+csv.map(line => line.join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+ const link = document.createElement('a');
+ link.href=url;link.download='tbys-tasinmaz-listesi.csv';link.click();
+ setTimeout(() => URL.revokeObjectURL(url),1000);
+};
+render();
+</script>
+</body>
+</html>

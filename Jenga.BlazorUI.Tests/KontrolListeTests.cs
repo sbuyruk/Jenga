@@ -111,7 +111,7 @@ public class KontrolListeTests
     }
 
 #pragma warning disable BL0006
-    private sealed class TestRenderer(IServiceProvider services, ILoggerFactory loggerFactory) : StaticHtmlRenderer(services, loggerFactory)
+    internal sealed class TestRenderer(IServiceProvider services, ILoggerFactory loggerFactory) : StaticHtmlRenderer(services, loggerFactory)
     {
         protected override IComponent ResolveComponentForRenderMode(Type componentType, int? parentComponentId,
             IComponentActivator componentActivator, IComponentRenderMode renderMode) => componentActivator.CreateInstance(componentType);

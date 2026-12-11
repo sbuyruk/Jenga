@@ -1,0 +1,50 @@
+@using Jenga.DataAccess.Services.TBYS
+@using Jenga.Utility.Results
+@inject ITasinmazKontrolService KontrolService
+
+@if (_sonuc is null)
+{
+    <JengaLoading />
+}
+else if (_sonuc.IsFailure)
+{
+    <div class="alert alert-danger" role="alert">
+        @_sonuc.Error.Message
+        <button type="button" class="btn btn-sm btn-outline-danger ms-2" @onclick="YukleAsync">Yeniden Dene</button>
+    </div>
+}
+else if (_sonuc.Value.Count == 0)
+{
+    <p class="mb-0">Yetkili olduğunuz bölgelerde envanter durumu belirtilmemiş taşınmaz bulunamadı.</p>
+}
+else
+{
+    <div class="table-responsive">
+        <table class="table table-sm table-striped align-middle mb-0">
+            <caption class="caption-top">@_sonuc.Value.Count taşınmaz</caption>
+            <thead>
+                <tr><th>Kayıt no</th><th>Emlak sicil no</th><th>Cinsi</th><th>İl</th><th>İlçe</th><th>Adres</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var t in _sonuc.Value)
+                {
+                    <tr>
+                        <td>@t.Id</td><td>@t.EmlakSicilNo</td><td>@t.Cinsi</td><td>@t.Ili</td><td>@t.Ilcesi</td><td>@t.Adres</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+@code {
+    private Result<List<EnvanterDurumuBelirsizTasinmaz>>? _sonuc;
+
+    protected override Task OnInitializedAsync() => YukleAsync();
+
+    private async Task YukleAsync()
+    {
+        _sonuc = null;
+        _sonuc = await KontrolService.GetEnvanterDurumuBelirsizTasinmazlarAsync();
+    }
+}

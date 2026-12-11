@@ -84,7 +84,8 @@ namespace Jenga.DataAccess.Services.TBYS
             try
             {
                 await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-                var tasinmazlar = BolgeyeGoreFiltrele(db, await YetkiliBolgelerAsync(cancellationToken));
+                var tasinmazlar = BolgeyeGoreFiltrele(db, await YetkiliBolgelerAsync(cancellationToken))
+                    .Where(t => t.EnvanterdeMi == 1);
                 var sorgu = from k in db.TasinmazKontrol_Table.AsNoTracking()
                             join t in tasinmazlar on k.TasinmazId equals t.Id
                             where k.Durum == KontrolDurumu.Taslak || k.Durum == KontrolDurumu.Tamamlandi
@@ -131,6 +132,26 @@ namespace Jenga.DataAccess.Services.TBYS
             {
                 _logService.LogError($"{Source}.GetHaritaNoktalariAsync hata.", ex);
                 return Result<List<TasinmazHaritaNoktasi>>.Failure(Error.Unexpected("Taşınmaz haritası bilgileri alınamadı.", ex));
+            }
+        }
+
+        public async Task<Result<List<EnvanterDurumuBelirsizTasinmaz>>> GetEnvanterDurumuBelirsizTasinmazlarAsync(CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                var yetki = await CheckAsync(ModuleName.TBYS, Operation.View, cancellationToken);
+                if (yetki is not null) return yetki.Error;
+                await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+                return await BolgeyeGoreFiltrele(db, await YetkiliBolgelerAsync(cancellationToken))
+                    .Where(t => t.EnvanterdeMi == null)
+                    .OrderBy(t => t.Ili).ThenBy(t => t.Ilcesi).ThenBy(t => t.EmlakSicilNo).ThenBy(t => t.Id)
+                    .Select(t => new EnvanterDurumuBelirsizTasinmaz(t.Id, t.EmlakSicilNo, t.Cinsi, t.Ili, t.Ilcesi, t.Adres))
+                    .ToListAsync(cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logService.LogError($"{Source}.GetEnvanterDurumuBelirsizTasinmazlarAsync hata.", ex);
+                return Error.Unexpected("Envanter durumu belirtilmemiş taşınmazlar alınamadı.", ex);
             }
         }
 

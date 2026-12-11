@@ -1,0 +1,8 @@
+@page "/tbys/tasinmaz-listesi"
+@rendermode InteractiveServer
+@using Jenga.BlazorUI.Components.TBYS
+
+<PageTitle>Taşınmaz Listesi</PageTitle>
+<PermissionGuard Module="ModuleName.TBYS" Operation="Operation.View">
+    <TasinmazListeTablosu />
+</PermissionGuard>

@@ -1,0 +1,149 @@
+@using System.Globalization
+@using Jenga.BlazorUI.Components.Common
+@using Jenga.DataAccess.Services.TBYS
+@using Jenga.Models.TBYS
+@inject ITbysSearchService Service
+@inject NavigationManager Nav
+
+<div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+    <h1 class="h5 mb-0 fw-bold"><i class="bi bi-buildings me-2 text-primary"></i>Taşınmaz Listesi</h1>
+    <a class="btn btn-sm btn-outline-primary" href="/tbys/tasinmaz-harita"><i class="bi bi-map me-1"></i>Taşınmaz Haritası</a>
+</div>
+
+@if (_loading)
+{
+    <JengaLoading Message="Taşınmazlar yükleniyor…" />
+}
+else if (_error is not null)
+{
+    <div class="alert alert-danger" role="alert">@_error
+        <button type="button" class="btn btn-sm btn-outline-danger ms-2" @onclick="YukleAsync">Yeniden dene</button>
+    </div>
+}
+else if (_rows.Count == 0)
+{
+    <div class="alert alert-info">Yetkili olduğunuz bölgelerde envantere kayıtlı taşınmaz bulunamadı.</div>
+}
+else
+{
+    <div class="row g-2 mb-3" aria-label="Yetkili bölgelerdeki envanter özeti">
+        @foreach (var ozet in _ozet)
+        {
+            <div class="col-12 col-sm-4">
+                <div class="card shadow-sm h-100">
+                    <div class="card-body py-2 d-flex align-items-center gap-3">
+                        <i class="bi @ozet.Simge fs-4 @ozet.Renk" aria-hidden="true"></i>
+                        <div><div class="small text-body-secondary">@ozet.Baslik</div><strong class="fs-5">@ozet.Adet.ToString("N0", Tr)</strong></div>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+    <div class="card shadow-sm">
+        <div class="card-header d-flex align-items-center gap-2">
+            <strong>Taşınmaz envanteri</strong>
+        </div>
+        <div class="card-body">
+            <div class="row g-2 mb-3">
+                <div class="col-sm-4 col-lg-3">
+                    <label class="form-label small mb-1" for="tasinmaz-il">İl</label>
+                    <select class="form-select form-select-sm" id="tasinmaz-il" @bind="_il" @bind:after="Filtrele">
+                        <option value="">Tüm iller</option>
+                        @foreach (var il in _iller) { <option value="@il">@il</option> }
+                    </select>
+                </div>
+                <div class="col-sm-5 col-lg-4">
+                    <label class="form-label small mb-1" for="tasinmaz-kira">Kira durumu</label>
+                    <select class="form-select form-select-sm" id="tasinmaz-kira" @bind="_kira" @bind:after="Filtrele">
+                        <option value="">Tüm kira durumları</option>
+                        @foreach (var kira in _kiraDurumlari) { <option value="@kira">@kira</option> }
+                    </select>
+                </div>
+            </div>
+            @if (_filtered.Count == 0)
+            {
+                <p class="text-body-secondary mb-0">Seçilen filtrelere uygun taşınmaz bulunamadı.</p>
+            }
+            else
+            {
+                <GenericTable TItem="TasinmazListeSatiri" Items="_filtered" TableHeight="auto"
+                              TableClass="table-hover table-bordered align-middle" KeySelector="@(r => r.Id)"
+                              OnRowClicked="DetayaGit" SearchTextSelector="AramaMetni"
+                              PlaceholderSearch="Bağışçı, adres veya ada/parsel ara…"
+                              ExportHeaders="Basliklar" ExportRow="ExcelSatiri" ExportFileName="tasinmaz-listesi.xlsx">
+                    <HeaderTemplate>
+                        @foreach (var baslik in Basliklar) { <th scope="col">@baslik</th> }
+                    </HeaderTemplate>
+                    <RowTemplate Context="r">
+                        <td>@(r.SorumluBolge ?? "—")</td>
+                        <td>@(r.Bagisci ?? "—")</td>
+                        <td><a href="@DetayUrl(r)" @onclick:stopPropagation="true">@(r.Adres ?? r.Mahalle ?? "Taşınmaz detayı")</a></td>
+                        <td>@(r.Il ?? "—")</td>
+                        <td>@(r.Ilce ?? "—")</td>
+                        <td>@(r.MulkiyetSekli ?? "—")</td>
+                        <td>@(r.Cinsi ?? "—")</td>
+                        <td>@(r.KullanimSekli ?? "—")</td>
+                        <td>@(r.BagisYili ?? "—")</td>
+                        <td class="text-nowrap">@(r.BagisTarihi?.ToString("dd.MM.yyyy", Tr) ?? "—")</td>
+                        <td class="text-nowrap">@Parsel(r)</td>
+                        <td><span class="badge @(KiradaMi(r) ? "text-bg-success" : "text-bg-secondary")">@(r.KiraDurumu ?? "—")</span></td>
+                    </RowTemplate>
+                </GenericTable>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private static readonly CultureInfo Tr = CultureInfo.GetCultureInfo("tr-TR");
+    private static readonly StringComparer MetinKarsilastir = StringComparer.Create(Tr, true);
+    private static readonly string[] Basliklar = ["Sorumlu Bölge", "Bağışçı", "Adres", "İl", "İlçe", "M. Şekli", "Cinsi", "K. Şekli", "Bağış Yılı", "Bağış Tarihi", "Ada/Parsel", "Kira Durumu"];
+    private List<TasinmazListeSatiri> _rows = [], _filtered = [];
+    private (string Baslik, int Adet, string Simge, string Renk)[] _ozet = [];
+    private string[] _iller = [], _kiraDurumlari = [];
+    private string _il = "", _kira = "";
+    private string? _error;
+    private bool _loading = true;
+
+    protected override Task OnInitializedAsync() => YukleAsync();
+
+    private async Task YukleAsync()
+    {
+        _loading = true;
+        var result = await Service.GetTasinmazListesiAsync();
+        _loading = false;
+        if (result.IsFailure)
+        {
+            _error = result.Error.Message;
+            return;
+        }
+        _error = null;
+        _rows = result.Value;
+        _iller = Secenekler(_rows.Select(r => r.Il));
+        _kiraDurumlari = Secenekler(_rows.Select(r => r.KiraDurumu));
+        _ozet = [
+            ("Toplam taşınmaz", _rows.Count, "bi-buildings", "text-primary"),
+            ("Kiradaki taşınmaz", _rows.Count(KiradaMi), "bi-key", "text-success"),
+            ("İl sayısı", _iller.Length, "bi-geo-alt", "text-info")
+        ];
+        Filtrele();
+    }
+
+    private static string[] Secenekler(IEnumerable<string?> degerler) => degerler.OfType<string>()
+        .Select(s => s.Trim()).Where(s => s.Length > 0).Distinct(MetinKarsilastir).Order(MetinKarsilastir).ToArray();
+
+    private void Filtrele() => _filtered = _rows.Where(r =>
+        (_il.Length == 0 || MetinKarsilastir.Equals(r.Il?.Trim(), _il)) &&
+        (_kira.Length == 0 || MetinKarsilastir.Equals(r.KiraDurumu?.Trim(), _kira))).ToList();
+
+    private static string DetayUrl(TasinmazListeSatiri r) => $"/tbys/tasinmaz/{r.Id}?geri=/tbys/tasinmaz-listesi";
+    private static bool KiradaMi(TasinmazListeSatiri r) =>
+        MetinKarsilastir.Equals(r.KiraDurumu?.Trim(), "Kiralandı") || MetinKarsilastir.Equals(r.KiraDurumu?.Trim(), "Kirada");
+    private void DetayaGit(TasinmazListeSatiri r) => Nav.NavigateTo(DetayUrl(r));
+    private static string Parsel(TasinmazListeSatiri r) => $"{r.AdaNo ?? "—"} / {r.ParselNo ?? "—"}";
+    private static string AramaMetni(TasinmazListeSatiri r) =>
+        $"{r.EmlakSicilNo} {r.Id} {r.SorumluBolge} {r.Bagisci} {r.Adres} {r.Mahalle} {r.Il} {r.Ilce} {r.MulkiyetSekli} {r.Cinsi} {r.KullanimSekli} {r.BagisYili} {r.BagisTarihi:dd.MM.yyyy} {r.AdaNo}/{r.ParselNo} {Parsel(r)} {r.KiraDurumu}";
+    private static IReadOnlyList<object?> ExcelSatiri(TasinmazListeSatiri r) =>
+        [r.SorumluBolge, r.Bagisci, r.Adres ?? r.Mahalle, r.Il, r.Ilce, r.MulkiyetSekli, r.Cinsi,
+         r.KullanimSekli, r.BagisYili, r.BagisTarihi, Parsel(r), r.KiraDurumu];
+}

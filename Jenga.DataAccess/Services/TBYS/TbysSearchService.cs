@@ -1,4 +1,7 @@
 using Jenga.DataAccess.Data;
+using Jenga.DataAccess.Services.Common;
+using Jenga.Models.Common;
+using Jenga.Models.Enums;
 using Jenga.Models.TBYS;
 using Jenga.Models.TBYS.Search;
 using Jenga.Utility.Logging;
@@ -11,17 +14,62 @@ namespace Jenga.DataAccess.Services.TBYS
     /// TBYS'e özgü detay sorgularını içerir.
     /// Genel (global) arama için GlobalSearchService kullanılır.
     /// </summary>
-    public class TbysSearchService : ITbysSearchService
+    public class TbysSearchService : ServiceBase, ITbysSearchService
     {
         private const string Source = nameof(TbysSearchService);
 
         private readonly IDbContextFactory<ApplicationDbContext> _dbFactory;
         private readonly ILogService _logService;
+        private readonly IServiceAuthorizationContext _auth;
 
-        public TbysSearchService(IDbContextFactory<ApplicationDbContext> dbFactory, ILogService logService)
+        public TbysSearchService(IDbContextFactory<ApplicationDbContext> dbFactory, ILogService logService,
+            IServiceAuthorizationContext auth) : base(auth)
         {
             _dbFactory = dbFactory ?? throw new ArgumentNullException(nameof(dbFactory));
             _logService = logService ?? throw new ArgumentNullException(nameof(logService));
+            _auth = auth ?? throw new ArgumentNullException(nameof(auth));
+        }
+
+        private async Task<IQueryable<Il>> YetkiliIllerAsync(ApplicationDbContext db, CancellationToken ct)
+        {
+            var bolgeler = await _auth.GetAuthorizedRegionIdsAsync(ct);
+            return db.Il_Table.AsNoTracking().Where(il => il.BolgeId.HasValue && bolgeler.Contains(il.BolgeId.Value));
+        }
+
+        public async Task<Result<List<TasinmazListeSatiri>>> GetTasinmazListesiAsync(CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                var yetki = await CheckAsync(ModuleName.TBYS, Operation.View, cancellationToken);
+                if (yetki is not null) return Result<List<TasinmazListeSatiri>>.Failure(yetki.Error);
+
+                await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+                var iller = await YetkiliIllerAsync(db, cancellationToken);
+                var sorgu = from t in db.Tasinmaz_Table.AsNoTracking()
+                            join il in iller on t.IlId equals il.Id
+                            join bolge in db.Bolge_Table on il.BolgeId equals bolge.Id
+                            let sonBagisId = db.Bagis_Table.Where(b => b.TasinmazId == t.Id)
+                                .OrderByDescending(b => b.BagisTarihi).ThenByDescending(b => b.Id)
+                                .Select(b => (int?)b.Id).FirstOrDefault()
+                            join bagisKaydi in db.Bagis_Table on sonBagisId equals bagisKaydi.Id into bagislar
+                            from bagis in bagislar.DefaultIfEmpty()
+                            join kisi in db.TasinmazBagisci_Table on (bagis.BagisciId ?? t.BagisciId) equals kisi.Id into kisiler
+                            from bagisci in kisiler.DefaultIfEmpty()
+                            where t.EnvanterdeMi == 1
+                            orderby il.IlAdi, t.Ilcesi, t.EmlakSicilNo, t.Id
+                            select new TasinmazListeSatiri(t.Id, t.EmlakSicilNo,
+                                string.IsNullOrWhiteSpace(t.SorumluBolge) ? bolge.KisaAdi ?? bolge.Adi : t.SorumluBolge,
+                                bagisci == null ? t.Bagisci : bagisci.Gizli == true ? "***" : (bagisci.Adi + " " + (bagisci.Soyadi ?? "")).Trim(),
+                                t.Adres, t.Mahalle, il.IlAdi ?? t.Ili, t.Ilcesi, t.MulkiyetSekli, t.Cinsi, t.KullanimSekli,
+                                bagis.BagisYili.HasValue ? bagis.BagisYili.Value.ToString() : t.BagisYili,
+                                bagis.BagisTarihi, t.AdaNo, t.ParselNo, t.KiraDurumu);
+                return Result.Success(await sorgu.ToListAsync(cancellationToken));
+            }
+            catch (Exception ex)
+            {
+                _logService.LogError($"{Source}.GetTasinmazListesiAsync hata.", ex);
+                return Result<List<TasinmazListeSatiri>>.Failure(Error.Unexpected("Taşınmaz listesi alınamadı.", ex));
+            }
         }
 
         public async Task<Result<KiraciDetayVM>> GetKiraciDetayAsync(int kiraciId, CancellationToken cancellationToken = default)
@@ -93,9 +141,13 @@ namespace Jenga.DataAccess.Services.TBYS
         {
             try
             {
-                await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+                var yetki = await CheckAsync(ModuleName.TBYS, Operation.View, cancellationToken);
+                if (yetki is not null) return Result<TasinmazDetayVM>.Failure(yetki.Error);
 
-                var tasinmaz = await db.Tasinmaz_Table.AsNoTracking()
+                await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
+                var iller = await YetkiliIllerAsync(db, cancellationToken);
+                var yetkiliTasinmazlar = db.Tasinmaz_Table.AsNoTracking().Where(t => iller.Any(il => il.Id == t.IlId));
+                var tasinmaz = await yetkiliTasinmazlar
                     .FirstOrDefaultAsync(t => t.Id == tasinmazId, cancellationToken);
 
                 if (tasinmaz is null)
@@ -146,7 +198,7 @@ namespace Jenga.DataAccess.Services.TBYS
                     .Distinct()
                     .ToList();
 
-                var sozlesmeTasinmazDetay = await db.Tasinmaz_Table.AsNoTracking()
+                var sozlesmeTasinmazDetay = await yetkiliTasinmazlar
                     .Where(t => tumTasinmazIds.Contains(t.Id))
                     .ToListAsync(cancellationToken);
 
