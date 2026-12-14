@@ -348,14 +348,19 @@ else
 
             var jobInfo = await db.IsBilgileri_Table
                 .AsNoTracking()
-                .Include(x => x.BirimTanim)
-                .Include(x => x.UnvanTanim)
-                .FirstOrDefaultAsync(x => x.PersonelId == personel.Id);
+                .Where(x => x.PersonelId == personel.Id)
+                .Select(x => new
+                {
+                    BirimAdi = x.BirimTanim.Adi,
+                    UnvanAdi = x.UnvanTanim == null ? null : x.UnvanTanim.Adi,
+                    x.BaslamaTar
+                })
+                .FirstOrDefaultAsync();
 
             if (jobInfo is not null)
             {
-                Department = string.IsNullOrWhiteSpace(jobInfo.BirimTanim?.Adi) ? "Belirtilmemiş" : jobInfo.BirimTanim.Adi;
-                Position = string.IsNullOrWhiteSpace(jobInfo.UnvanTanim?.Adi) ? "Belirtilmemiş" : jobInfo.UnvanTanim.Adi;
+                Department = string.IsNullOrWhiteSpace(jobInfo.BirimAdi) ? "Belirtilmemiş" : jobInfo.BirimAdi;
+                Position = string.IsNullOrWhiteSpace(jobInfo.UnvanAdi) ? "Belirtilmemiş" : jobInfo.UnvanAdi;
                 EmploymentDate = jobInfo.BaslamaTar.HasValue ? jobInfo.BaslamaTar.Value.ToString("dd.MM.yyyy") : "Belirtilmedi";
             }
         }

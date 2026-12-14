@@ -108,6 +108,7 @@ public sealed class PersonelHomeTests
                 new IzinDonem { PersonelId = person.Id, BaslangicTarihi = today, IzinHakki = "20", KalanIzin = "12" },
                 new IzinDonem { PersonelId = person.Id, BaslangicTarihi = today.AddYears(1), IzinHakki = "26", KalanIzin = "25" });
             await db.SaveChangesAsync();
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE IsBilgileri_Table DROP COLUMN KadroHariciKurum");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE IzinTalep_Table DROP COLUMN GelecekDonemMahsubu");
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE IzinTalep_Table DROP COLUMN GelecekDonemMahsupGun");
         }
