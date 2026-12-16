@@ -48,10 +48,10 @@ namespace Jenga.DataAccess.Services.TBYS
                 var sorgu = from t in db.Tasinmaz_Table.AsNoTracking()
                             join il in iller on t.IlId equals il.Id
                             join bolge in db.Bolge_Table on il.BolgeId equals bolge.Id
-                            let sonBagisId = db.Bagis_Table.Where(b => b.TasinmazId == t.Id)
+                            let sonBagisId = db.TasinmazBagis_Table.Where(b => b.TasinmazId == t.Id)
                                 .OrderByDescending(b => b.BagisTarihi).ThenByDescending(b => b.Id)
                                 .Select(b => (int?)b.Id).FirstOrDefault()
-                            join bagisKaydi in db.Bagis_Table on sonBagisId equals bagisKaydi.Id into bagislar
+                            join bagisKaydi in db.TasinmazBagis_Table on sonBagisId equals bagisKaydi.Id into bagislar
                             from bagis in bagislar.DefaultIfEmpty()
                             join kisi in db.TasinmazBagisci_Table on (bagis.BagisciId ?? t.BagisciId) equals kisi.Id into kisiler
                             from bagisci in kisiler.DefaultIfEmpty()

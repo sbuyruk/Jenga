@@ -4,7 +4,7 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace Jenga.Models.TBYS
 {
-    [Table("Bagis_Table")]
+    [Table("TasinmazBagis_Table")]
     public class Bagis : BaseModel
     {
         [Column("BagisciId")]

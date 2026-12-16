@@ -25,7 +25,7 @@ namespace Jenga.DataAccess.Services.TBYS
             try
             {
                 await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-                var list = await db.Bagis_Table.AsNoTracking().ToListAsync(cancellationToken);
+                var list = await db.TasinmazBagis_Table.AsNoTracking().ToListAsync(cancellationToken);
                 return Result<List<Bagis>>.Success(list);
             }
             catch (Exception ex)
@@ -40,7 +40,7 @@ namespace Jenga.DataAccess.Services.TBYS
             try
             {
                 await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-                var list = await db.Bagis_Table
+                var list = await db.TasinmazBagis_Table
                     .AsNoTracking()
                     .Select(x => new BagisTasinmazItem
                     {
@@ -62,7 +62,7 @@ namespace Jenga.DataAccess.Services.TBYS
             try
             {
                 await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-                var entity = await db.Bagis_Table.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id, cancellationToken);
+                var entity = await db.TasinmazBagis_Table.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id, cancellationToken);
                 return entity is null
                     ? Result<Bagis>.Failure(Error.NotFound("Bağış bulunamadı."))
                     : Result<Bagis>.Success(entity);
@@ -82,7 +82,7 @@ namespace Jenga.DataAccess.Services.TBYS
             try
             {
                 await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-                var list = await db.Bagis_Table.AsNoTracking().Where(b => b.BagisciId == bagisciId).ToListAsync(cancellationToken);
+                var list = await db.TasinmazBagis_Table.AsNoTracking().Where(b => b.BagisciId == bagisciId).ToListAsync(cancellationToken);
                 return Result<List<Bagis>>.Success(list);
             }
             catch (Exception ex)
@@ -97,7 +97,7 @@ namespace Jenga.DataAccess.Services.TBYS
             try
             {
                 await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-                var list = await db.Bagis_Table.AsNoTracking().Where(b => b.TasinmazId == tasinmazId).ToListAsync(cancellationToken);
+                var list = await db.TasinmazBagis_Table.AsNoTracking().Where(b => b.TasinmazId == tasinmazId).ToListAsync(cancellationToken);
                 return Result<List<Bagis>>.Success(list);
             }
             catch (Exception ex)
@@ -115,7 +115,7 @@ namespace Jenga.DataAccess.Services.TBYS
             try
             {
                 await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-                await db.Bagis_Table.AddAsync(bagis, cancellationToken);
+                await db.TasinmazBagis_Table.AddAsync(bagis, cancellationToken);
                 await db.SaveChangesAsync(cancellationToken);
                 return Result.Success();
             }
@@ -134,7 +134,7 @@ namespace Jenga.DataAccess.Services.TBYS
             try
             {
                 await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-                db.Bagis_Table.Update(bagis);
+                db.TasinmazBagis_Table.Update(bagis);
                 await db.SaveChangesAsync(cancellationToken);
                 return Result.Success();
             }
@@ -150,11 +150,11 @@ namespace Jenga.DataAccess.Services.TBYS
             try
             {
                 await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-                var entity = await db.Bagis_Table.FirstOrDefaultAsync(b => b.Id == bagisId, cancellationToken);
+                var entity = await db.TasinmazBagis_Table.FirstOrDefaultAsync(b => b.Id == bagisId, cancellationToken);
                 if (entity is null)
                     return Result.Failure(Error.NotFound("Silinecek bağış bulunamadı."));
 
-                db.Bagis_Table.Remove(entity);
+                db.TasinmazBagis_Table.Remove(entity);
                 await db.SaveChangesAsync(cancellationToken);
                 return Result.Success();
             }
@@ -170,7 +170,7 @@ namespace Jenga.DataAccess.Services.TBYS
             try
             {
                 await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-                var any = await db.Bagis_Table.AnyAsync(predicate, cancellationToken);
+                var any = await db.TasinmazBagis_Table.AnyAsync(predicate, cancellationToken);
                 return Result<bool>.Success(any);
             }
             catch (Exception ex)
@@ -185,7 +185,7 @@ namespace Jenga.DataAccess.Services.TBYS
             try
             {
                 await using var db = await _dbFactory.CreateDbContextAsync(cancellationToken);
-                var exists = await db.Bagis_Table.AsNoTracking().AnyAsync(b => b.Id == id, cancellationToken);
+                var exists = await db.TasinmazBagis_Table.AsNoTracking().AnyAsync(b => b.Id == id, cancellationToken);
                 if (!exists)
                     return Result<(bool CanDelete, string? Reason)>.Success((false, "Kayıt bulunamadı."));
                 return Result<(bool CanDelete, string? Reason)>.Success((true, null));

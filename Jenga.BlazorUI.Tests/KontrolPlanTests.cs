@@ -298,7 +298,7 @@ public class KontrolPlanTests
             ilk.Bagisci = "Eski ad";
             ilk.SorumluBolge = "Kayıtlı bölge";
             db.TasinmazBagisci_Table.Add(new() { Id = 10, Adi = "Gizli", Soyadi = "Bağışçı", Gizli = true });
-            db.Bagis_Table.AddRange(
+            db.TasinmazBagis_Table.AddRange(
                 new Bagis { Id = 1, TasinmazId = 1, BagisTarihi = new(2020, 5, 3) },
                 new Bagis { Id = 2, TasinmazId = 1, BagisciId = 10, BagisTarihi = new(2022, 4, 9), BagisYili = 2022 });
             db.Tasinmaz_Table.AddRange(
