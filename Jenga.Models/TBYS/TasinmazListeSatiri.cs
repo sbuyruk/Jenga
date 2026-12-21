@@ -7,6 +7,7 @@ public sealed record TasinmazListeSatiri(
     string? AdaNo, string? ParselNo, string? KiraDurumu)
 {
     public string? ListeAdresi => Adres ?? Mahalle;
-    public string IlIlce => $"{Il ?? "—"} / {Ilce ?? "—"}";
-    public int? SayisalBagisYili => int.TryParse(BagisYili, out var yil) ? yil : null;
+    public decimal? EmlakBeyanDegeri { get; init; }
+    public decimal? TahminiRayicDegeri { get; init; }
+    public decimal? YaklasikPiyasaDegeri { get; init; }
 }

@@ -74,12 +74,16 @@ public class TasinmazListeDonusTests
     }
 
     [Fact]
-    public async Task DokuzBaslikTiklandigindaGorunenDegerlerIkiYondeSiralanir()
+    public async Task ListeVeExcelSutunlariEslesirVeHerBaslikIkiYondeSiralanir()
     {
         var a = new TasinmazListeSatiri(10, null, "Batı", "Cem", null, "Ada", "Ankara", "Polatlı",
-            "Tam", "Arsa", null, "2001", new DateTime(2020, 12, 1), null, null, null);
-        var b = a with { Id = 2, SorumluBolge = "Merkez", Bagisci = "Ali", Adres = "Çam", Ilce = "Bala",
-            MulkiyetSekli = "Hisseli", Cinsi = "Tarla", BagisYili = "999", BagisTarihi = new DateTime(2020, 1, 31) };
+            "Tam", "Arsa", "Konut", "2001", new DateTime(2020, 12, 1), null, null, null)
+        {
+            EmlakBeyanDegeri = 900m, TahminiRayicDegeri = 10000m, YaklasikPiyasaDegeri = null
+        };
+        var b = a with { Id = 2, SorumluBolge = "Merkez", Bagisci = "Ali", Adres = "Çam", Il = "Bursa", Ilce = "Gemlik",
+            MulkiyetSekli = "Hisseli", Cinsi = "Tarla", KullanimSekli = "Tarım", BagisTarihi = new DateTime(2020, 1, 31),
+            EmlakBeyanDegeri = 1250.75m, TahminiRayicDegeri = 9500m, YaklasikPiyasaDegeri = 12000.5m };
         var servis = KontrolListeTests.Fake<ITbysSearchService>.Olustur((_, _) =>
             Task.FromResult(Result.Success(new List<TasinmazListeSatiri> { a, b })));
         var bilesenler = new Bilesenler();
@@ -91,7 +95,18 @@ public class TasinmazListeDonusTests
             await root.QuiescenceTask;
             await ((IHandleAfterRender)bilesenler.Liste).OnAfterRenderAsync();
             (string Baslik, int IlkId)[] sutunlar = [("Taşınmaz No", 2), ("Sorumlu Bölge", 10), ("Bağışçı", 2),
-                ("Adres", 10), ("İl / İlçe", 2), ("M. Şekli", 2), ("Cinsi", 10), ("Bağış Yılı", 2), ("Bağış Tarihi", 2)];
+                ("Bağış Tarihi", 2), ("Adres", 10), ("İl", 10), ("İlçe", 2), ("Cinsi", 10), ("Kullanım Şekli", 10), ("M. Şekli", 2),
+                ("Emlak Beyan Değeri (₺)", 10), ("Tah. Ray. Değeri (₺)", 2), ("Yak. Piy. Değeri (₺)", 10)];
+            Assert.Equal(sutunlar.Select(s => s.Baslik), bilesenler.Tablo.ExportHeaders);
+            Assert.Equal(new object?[] { b.Id, b.SorumluBolge, b.Bagisci, b.BagisTarihi, b.ListeAdresi, b.Il, b.Ilce,
+                b.Cinsi, b.KullanimSekli, b.MulkiyetSekli, b.EmlakBeyanDegeri, b.TahminiRayicDegeri, b.YaklasikPiyasaDegeri },
+                bilesenler.Tablo.ExportRow!(b));
+            var html = WebUtility.HtmlDecode(root.ToHtmlString());
+            Assert.DoesNotContain("Bağış Yılı", html);
+            Assert.Matches(@"<td[^>]*>Ali</td>\s*<td[^>]*>31\.01\.2020</td>\s*<td[^>]*><a[^>]*>Çam</a></td>", html);
+            Assert.Matches(@"<td[^>]*>Bursa</td>\s*<td[^>]*>Gemlik</td>\s*<td[^>]*>Tarla</td>\s*<td[^>]*>Tarım</td>\s*<td[^>]*>Hisseli</td>" +
+                @"\s*<td[^>]*>1\.250,75</td>\s*<td[^>]*>9\.500,00</td>\s*<td[^>]*>12\.000,50</td>", html);
+            Assert.Matches(@"<td[^>]*>10\.000,00</td>\s*<td[^>]*>—</td>", html);
             foreach (var (baslik, ilkId) in sutunlar)
             {
                 Task Tikla() => renderer.DispatchEventAsync(

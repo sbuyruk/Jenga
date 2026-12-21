@@ -62,7 +62,12 @@ namespace Jenga.DataAccess.Services.TBYS
                                 bagisci == null ? t.Bagisci : bagisci.Gizli == true ? "***" : (bagisci.Adi + " " + (bagisci.Soyadi ?? "")).Trim(),
                                 t.Adres, t.Mahalle, il.IlAdi ?? t.Ili, t.Ilcesi, t.MulkiyetSekli, t.Cinsi, t.KullanimSekli,
                                 bagis.BagisYili.HasValue ? bagis.BagisYili.Value.ToString() : t.BagisYili,
-                                bagis.BagisTarihi, t.AdaNo, t.ParselNo, t.KiraDurumu);
+                                bagis.BagisTarihi, t.AdaNo, t.ParselNo, t.KiraDurumu)
+                            {
+                                EmlakBeyanDegeri = t.EmlakBeyanDegeri,
+                                TahminiRayicDegeri = t.TahminiRayicDegeri,
+                                YaklasikPiyasaDegeri = t.YaklasikPiyasaDegeri
+                            };
                 return Result.Success(await sorgu.ToListAsync(cancellationToken));
             }
             catch (Exception ex)

@@ -73,7 +73,7 @@ else
             else
             {
                 <GenericTable @ref="_tablo" InitialView="_tabloGorunumu" TItem="TasinmazListeSatiri" Items="_filtered" TableHeight="auto"
-                              TableClass="table-hover table-bordered align-middle" KeySelector="@(r => r.Id)"
+                              TableClass="tasinmaz-listesi table-hover table-bordered align-middle" KeySelector="@(r => r.Id)"
                               OnRowClicked="DetayaGit" SearchTextSelector="AramaMetni"
                               PlaceholderSearch="Taşınmaz no, bağışçı veya adres ara…"
                               ExportHeaders="Basliklar" ExportRow="ExcelSatiri" ExportFileName="tasinmaz-listesi.xlsx">
@@ -99,12 +99,16 @@ else
                         </td>
                         <td>@(r.SorumluBolge ?? "—")</td>
                         <td>@(r.Bagisci ?? "—")</td>
-                        <td><a href="@DetayUrl(r)" @onclick:stopPropagation="true">@(r.ListeAdresi ?? "Taşınmaz detayı")</a></td>
-                        <td>@r.IlIlce</td>
-                        <td>@(r.MulkiyetSekli ?? "—")</td>
-                        <td>@(r.Cinsi ?? "—")</td>
-                        <td>@(r.BagisYili ?? "—")</td>
                         <td class="text-nowrap">@(r.BagisTarihi?.ToString("dd.MM.yyyy", Tr) ?? "—")</td>
+                        <td class="adres"><a href="@DetayUrl(r)" @onclick:stopPropagation="true">@(r.ListeAdresi ?? "Taşınmaz detayı")</a></td>
+                        <td>@(r.Il ?? "—")</td>
+                        <td>@(r.Ilce ?? "—")</td>
+                        <td>@(r.Cinsi ?? "—")</td>
+                        <td>@(r.KullanimSekli ?? "—")</td>
+                        <td>@(r.MulkiyetSekli ?? "—")</td>
+                        <td class="text-end text-nowrap">@(r.EmlakBeyanDegeri?.ToString("N2", Tr) ?? "—")</td>
+                        <td class="text-end text-nowrap">@(r.TahminiRayicDegeri?.ToString("N2", Tr) ?? "—")</td>
+                        <td class="text-end text-nowrap">@(r.YaklasikPiyasaDegeri?.ToString("N2", Tr) ?? "—")</td>
                     </RowTemplate>
                 </GenericTable>
             }
@@ -123,12 +127,16 @@ else
         ("Taşınmaz No", nameof(TasinmazListeSatiri.Id)),
         ("Sorumlu Bölge", nameof(TasinmazListeSatiri.SorumluBolge)),
         ("Bağışçı", nameof(TasinmazListeSatiri.Bagisci)),
+        ("Bağış Tarihi", nameof(TasinmazListeSatiri.BagisTarihi)),
         ("Adres", nameof(TasinmazListeSatiri.ListeAdresi)),
-        ("İl / İlçe", nameof(TasinmazListeSatiri.IlIlce)),
-        ("M. Şekli", nameof(TasinmazListeSatiri.MulkiyetSekli)),
+        ("İl", nameof(TasinmazListeSatiri.Il)),
+        ("İlçe", nameof(TasinmazListeSatiri.Ilce)),
         ("Cinsi", nameof(TasinmazListeSatiri.Cinsi)),
-        ("Bağış Yılı", nameof(TasinmazListeSatiri.SayisalBagisYili)),
-        ("Bağış Tarihi", nameof(TasinmazListeSatiri.BagisTarihi))
+        ("Kullanım Şekli", nameof(TasinmazListeSatiri.KullanimSekli)),
+        ("M. Şekli", nameof(TasinmazListeSatiri.MulkiyetSekli)),
+        ("Emlak Beyan Değeri (₺)", nameof(TasinmazListeSatiri.EmlakBeyanDegeri)),
+        ("Tah. Ray. Değeri (₺)", nameof(TasinmazListeSatiri.TahminiRayicDegeri)),
+        ("Yak. Piy. Değeri (₺)", nameof(TasinmazListeSatiri.YaklasikPiyasaDegeri))
     ];
     private static readonly string[] Basliklar = Sutunlar.Select(s => s.Baslik).ToArray();
     private List<TasinmazListeSatiri> _rows = [], _filtered = [];
@@ -215,5 +223,6 @@ else
     private static string AramaMetni(TasinmazListeSatiri r) =>
         $"{r.EmlakSicilNo} {r.Id} {r.SorumluBolge} {r.Bagisci} {r.Adres} {r.Mahalle} {r.Il} {r.Ilce} {r.MulkiyetSekli} {r.Cinsi} {r.KullanimSekli} {r.BagisYili} {r.BagisTarihi:dd.MM.yyyy} {r.AdaNo}/{r.ParselNo} {Parsel(r)} {r.KiraDurumu}";
     private static IReadOnlyList<object?> ExcelSatiri(TasinmazListeSatiri r) =>
-        [r.Id, r.SorumluBolge, r.Bagisci, r.ListeAdresi, r.IlIlce, r.MulkiyetSekli, r.Cinsi, r.BagisYili, r.BagisTarihi];
+        [r.Id, r.SorumluBolge, r.Bagisci, r.BagisTarihi, r.ListeAdresi, r.Il, r.Ilce, r.Cinsi, r.KullanimSekli,
+         r.MulkiyetSekli, r.EmlakBeyanDegeri, r.TahminiRayicDegeri, r.YaklasikPiyasaDegeri];
 }

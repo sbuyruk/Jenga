@@ -1,4 +1,14 @@
+.card-body ::deep .tasinmaz-listesi {
+    table-layout: auto;
+}
+
+.adres {
+    min-width: 12rem;
+    overflow-wrap: anywhere;
+}
+
 .siralama-dugmesi {
+    white-space: normal;
     padding: 0;
     border: 0;
     background: transparent;

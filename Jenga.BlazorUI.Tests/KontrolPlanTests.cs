@@ -297,6 +297,10 @@ public class KontrolPlanTests
             ilk.EnvanterdeMi = 1;
             ilk.Bagisci = "Eski ad";
             ilk.SorumluBolge = "Kayıtlı bölge";
+            ilk.KullanimSekli = "Konut";
+            ilk.EmlakBeyanDegeri = 125000.75m;
+            ilk.TahminiRayicDegeri = 250000m;
+            ilk.YaklasikPiyasaDegeri = 325000m;
             db.TasinmazBagisci_Table.Add(new() { Id = 10, Adi = "Gizli", Soyadi = "Bağışçı", Gizli = true });
             db.TasinmazBagis_Table.AddRange(
                 new Bagis { Id = 1, TasinmazId = 1, BagisTarihi = new(2020, 5, 3) },
@@ -320,6 +324,10 @@ public class KontrolPlanTests
         var satir = Assert.Single(liste.Value);
         Assert.Equal(1, satir.Id);
         Assert.Equal("Kayıtlı bölge", satir.SorumluBolge);
+        Assert.Equal("Konut", satir.KullanimSekli);
+        Assert.Equal(125000.75m, satir.EmlakBeyanDegeri);
+        Assert.Equal(250000m, satir.TahminiRayicDegeri);
+        Assert.Equal(325000m, satir.YaklasikPiyasaDegeri);
         Assert.Equal("***", satir.Bagisci);
         Assert.Equal("2022", satir.BagisYili);
         Assert.Equal(new DateTime(2022, 4, 9), satir.BagisTarihi);
