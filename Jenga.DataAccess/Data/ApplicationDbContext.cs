@@ -32,6 +32,7 @@ namespace Jenga.DataAccess.Data
         /// Servis katmanı AddAsync/UpdateAsync çağrısından önce bu metodu çağırmalıdır.
         /// </summary>
         public void SetCurrentUser(string? userName) => _currentUser = userName;
+        internal string MailUser => string.IsNullOrWhiteSpace(_currentUser) ? QueuedEmail.Source : _currentUser;
 
         public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
         {
@@ -55,6 +56,8 @@ namespace Jenga.DataAccess.Data
             return base.SaveChangesAsync(cancellationToken);
         }
         //Common
+        public DbSet<QueuedEmail> EmailQueue => Set<QueuedEmail>();
+        public DbSet<EmailDelivery> EmailDeliveries => Set<EmailDelivery>();
         public DbSet<Bolge> Bolge_Table { get; set; }
         public DbSet<Il> Il_Table { get; set; }
         public DbSet<Ilce> Ilce_Table { get; set; }
@@ -147,6 +150,28 @@ namespace Jenga.DataAccess.Data
         
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
+            var mail = modelBuilder.Entity<QueuedEmail>();
+            mail.HasQueryFilter(x => x.SourceApp == QueuedEmail.Source && x.MessageKind == QueuedEmail.Kind);
+            mail.Property(x => x.SourceApp).IsUnicode(false);
+            mail.Property(x => x.MessageKind).IsUnicode(false);
+            mail.Property(x => x.Status).HasConversion<string>().HasMaxLength(16).IsUnicode(false);
+            mail.Property(x => x.CreatedUtc).HasPrecision(3);
+            mail.Property(x => x.UpdatedUtc).HasPrecision(3);
+            mail.Property(x => x.AvailableUtc).HasPrecision(3);
+            mail.Property(x => x.LeaseUntilUtc).HasPrecision(3);
+            mail.Property(x => x.SentUtc).HasPrecision(3);
+            mail.HasIndex(x => new { x.SourceApp, x.MessageKind, x.Topic, x.BatchId, x.Recipient })
+                .IsUnique().HasFilter("[BatchId] IS NOT NULL AND [MessageKind] = 'HtmlEmail'");
+            var delivery = modelBuilder.Entity<EmailDelivery>();
+            delivery.HasKey(x => new { x.OutboxId, x.Recipient });
+            delivery.Property(x => x.SentUtc).HasPrecision(3);
+            if (Database.IsSqlServer())
+            {
+                mail.ToTable("PortalToplantiOutbox_Table", "dbo", t => t.ExcludeFromMigrations());
+                delivery.ToTable("PortalToplantiDelivery_Table", "dbo", t => t.ExcludeFromMigrations());
+                mail.Property(x => x.Recipient).UseCollation("Latin1_General_100_CI_AS");
+                delivery.Property(x => x.Recipient).UseCollation("Latin1_General_100_CI_AS");
+            }
             modelBuilder.Entity<Harcirah>().Property(x => x.Miktar).HasPrecision(18, 2).IsConcurrencyToken();
             modelBuilder.Entity<Harcirah>().Property(x => x.Aciklama).IsConcurrencyToken();
             modelBuilder.Entity<OvertimeDelegation>().HasIndex(x => new { x.DelegatePersonelId, x.TargetPersonelId }).IsUnique();

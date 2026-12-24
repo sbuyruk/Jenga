@@ -71,8 +71,8 @@ namespace Jenga.DataAccess.Extensions
             services.TryAddSingleton<ILogService, NullLogService>();
 
             // E-posta servisi
-            services.AddScoped<IEmailService, SmtpEmailService>();
-            services.AddScoped<ISmtpEmailSender, SmtpEmailService>();
+            services.AddScoped<IEmailService, QueuedEmailService>();
+            services.AddScoped<IEmailQueueAdminService, EmailQueueAdminService>();
 
             return services;
         }

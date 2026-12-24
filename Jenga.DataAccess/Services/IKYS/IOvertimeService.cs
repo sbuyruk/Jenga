@@ -18,7 +18,10 @@ public interface IOvertimeService
     Task<Result<bool>> DeleteDraftAsync(int entryId, byte[] version, CancellationToken cancellationToken = default);
     Task<Result<bool>> ReviewAsync(int entryId, byte[] version, OvertimeEntryStatus decision, string reason, CancellationToken cancellationToken = default);
     Task<Result<List<OvertimeEvent>>> GetEntryHistoryAsync(int entryId, CancellationToken cancellationToken = default);
-    Task<Result<int>> CreatePeriodAsync(string name, DateTime start, DateTime end, DateTime dueDate, CancellationToken cancellationToken = default);
+    Task<Result<OvertimeCollectionPreview>> PreviewPeriodAsync(string name, DateTime start, DateTime end, DateTime dueDate, bool sendEmail = true, CancellationToken cancellationToken = default);
+    Task<Result<int>> CreatePeriodAsync(OvertimeCollectionPreview confirmation, CancellationToken cancellationToken = default);
+    Task<Result<bool>> CancelPeriodAsync(int periodId, byte[] version, string reason, bool sendEmail = true, CancellationToken cancellationToken = default);
+    Task<Result<bool>> ReleaseUnitAsync(int deliveryId, byte[] version, string reason, CancellationToken cancellationToken = default);
     Task<Result<bool>> IssueUnitAsync(int deliveryId, byte[] version, CancellationToken cancellationToken = default);
     Task<Result<bool>> ReceiveUnitAsync(int deliveryId, byte[] version, CancellationToken cancellationToken = default);
     Task<Result<bool>> ReopenUnitAsync(int deliveryId, byte[] version, string reason, CancellationToken cancellationToken = default);

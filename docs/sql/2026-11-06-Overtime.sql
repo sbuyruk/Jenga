@@ -1,5 +1,6 @@
 -- Fazla mesai modülü. Hedef Jenga veritabanında bir kez uygulanır; tekrar çalıştırılabilir.
 -- Uygulama bu betiği otomatik çalıştırmaz. Mevcut rol/izinler değiştirilmez.
+-- PortalApps geçişinden sonra 2026-12-23-EmailQueue.sql ile ortak kuyruğu doğrulayın.
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 IF OBJECT_ID(N'dbo.Personel_Table', N'U') IS NULL OR OBJECT_ID(N'dbo.IsBilgileri_Table', N'U') IS NULL
@@ -18,7 +19,7 @@ CREATE TABLE dbo.OvertimePeriod_Table (
     CONSTRAINT CK_OvertimePeriod_Dates CHECK (EndDate >= StartDate AND DueDate >= EndDate
         AND DATEDIFF(day, CONVERT(date,'19000101',112), StartDate) % 7 = 0
         AND DATEDIFF(day, CONVERT(date,'19000107',112), EndDate) % 7 = 0),
-    CONSTRAINT CK_OvertimePeriod_Status CHECK (Status BETWEEN 0 AND 2),
+    CONSTRAINT CK_OvertimePeriod_Status CHECK (Status BETWEEN 0 AND 3),
     CONSTRAINT CK_OvertimePeriod_Finalized CHECK (Status <> 2 OR (SignedDocument IS NOT NULL AND FinalizedAt IS NOT NULL))
 );
 

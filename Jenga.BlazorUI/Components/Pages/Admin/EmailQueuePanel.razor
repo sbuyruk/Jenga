@@ -1,0 +1,179 @@
+@using Jenga.DataAccess.Services.Common
+@using Jenga.Models.Common
+@inject IEmailQueueAdminService Queue
+
+<section class="mail-queue" aria-labelledby="queue-title" aria-busy="@_busy">
+    <div inert="@(_confirm.Count > 0)">
+        <header class="d-flex gap-3 align-items-center justify-content-between flex-wrap mb-3">
+            <div>
+                <h3 class="mb-1" id="queue-title">E-posta Kuyruğu</h3>
+                <div class="small text-body-secondary">JENGA e-postalarını SharePoint gönderir. Gönderildi durumu SMTP sunucusunun kabulünü gösterir.</div>
+            </div>
+            <div class="d-flex align-items-center gap-3">
+                @if (_list is not null)
+                {
+                    <span class="small text-body-secondary">Son güncelleme @Time(_loaded, "HH:mm:ss")</span>
+                }
+                <button type="button" class="btn btn-outline-primary" disabled="@_busy" @onclick="() => LoadAsync(Page)">
+                    <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Yenile
+                </button>
+            </div>
+        </header>
+
+        @if (_error is not null)
+        { <div class="alert alert-danger" role="alert">@_error</div> }
+        @if (_message is not null)
+        { <div class="alert @(_warning ? "alert-warning" : "alert-success")" role="status">@_message</div> }
+        @if (_list is null && _busy)
+        { <JengaLoading Message="E-posta kuyruğu yükleniyor…" /> }
+        @if (_list is { } list)
+        {
+            <ListAutoRefresh Refresh="RefreshAsync" />
+            <nav class="queue-filters" aria-label="E-posta durumları">
+                @foreach (var (filter, title, icon, color) in Filters)
+                {
+                    <button class="queue-filter" type="button" disabled="@_busy" aria-pressed="@((_filter == filter).ToString().ToLowerInvariant())"
+                            @onclick="() => SelectFilter(filter)">
+                        <span><i class="bi bi-@icon text-@color me-2" aria-hidden="true"></i>@title</span>
+                        <strong>@list.Count(filter).ToString("N0")</strong>
+                    </button>
+                }
+            </nav>
+
+            <div class="queue-box">
+                <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between p-3">
+                    <form class="input-group queue-search" @onsubmit="SearchAsync" @onsubmit:preventDefault>
+                        <input type="search" class="form-control" disabled="@_busy" aria-label="Alıcı, konu veya kuyruk numarası"
+                               placeholder="Alıcı, konu veya kuyruk no" maxlength="200" @bind="_input" @bind:event="oninput" />
+                        @if (_search.Length > 0)
+                        { <button type="button" class="btn btn-outline-secondary" disabled="@_busy" @onclick="ClearSearch">Temizle</button> }
+                        <button type="submit" class="btn btn-primary" disabled="@_busy"><i class="bi bi-search me-1"></i>Ara</button>
+                    </form>
+                    @if (list.CanManage && _filter == MailFilter.Failed)
+                    {
+                        <button type="button" class="btn btn-primary" disabled="@(_busy || _selected.Count == 0)"
+                                @onclick="() => ShowConfirmation(list.Rows.Where(x => _selected.Contains(x.Id)))">
+                            <i class="bi bi-send me-1"></i>Seçilenleri tekrar gönder (@_selected.Count)
+                        </button>
+                    }
+                    else
+                    { <span class="small text-body-secondary">Saatler Türkiye saatidir. Liste 30 saniyede bir yenilenir.</span> }
+                </div>
+                @if (list.Rows.Count == 0)
+                {
+                    <div class="empty" role="status">
+                        <i class="bi bi-inbox fs-2" aria-hidden="true"></i>
+                        <p class="mb-0 mt-2">@(_search.Length > 0 ? "Aramanızla eşleşen e-posta bulunamadı." : "Bu görünümde e-posta yok.")</p>
+                    </div>
+                }
+                else
+                {
+                    var selectable = list.CanManage && _filter == MailFilter.Failed;
+                    var actions = list.CanManage && _filter is MailFilter.All or MailFilter.Failed;
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle mb-0">
+                            <thead class="table-light">
+                            <tr>
+                                @if (selectable)
+                                {
+                                    <th scope="col"><input type="checkbox" class="form-check-input" aria-label="Bu sayfadaki gönderilebilir e-postaları seç"
+                                        disabled="@(_busy || !list.Rows.Any(x => x.CanRetry))"
+                                        checked="@(_selected.Count > 0 && list.Rows.Where(x => x.CanRetry).All(x => _selected.Contains(x.Id)))"
+                                        @onchange="TogglePage" /></th>
+                                }
+                                <th scope="col">Konu ve alıcı</th>
+                                <th scope="col">Durum</th>
+                                <th scope="col" class="text-center">Deneme</th>
+                                <th scope="col">Kuyruğa giriş</th>
+                                <th scope="col">Son işlem</th>
+                                @if (actions) { <th scope="col" class="text-end">İşlem</th> }
+                            </tr>
+                            </thead>
+                            <tbody>
+                            @foreach (var row in list.Rows)
+                            {
+                                <tr @key="row.Id">
+                                    @if (selectable)
+                                    {
+                                        <td><input type="checkbox" class="form-check-input" disabled="@(_busy || !row.CanRetry)"
+                                            aria-label="@($"E-posta {row.Id} seç")" checked="@_selected.Contains(row.Id)"
+                                            @onchange="e => Toggle(row.Id, e.Value is true)" /></td>
+                                    }
+                                    <td class="mail-subject">
+                                        <div class="small text-body-secondary mb-1">#@row.Id · @Source(row.Topic)</div>
+                                        <div class="fw-semibold text-break">@row.Subject</div>
+                                        <div class="text-body-secondary text-break">@row.Recipient</div>
+                                        @if (row.Status == EmailStatus.Failed ||
+                                             (row.Status is EmailStatus.Pending or EmailStatus.Processing && row.LastError is not null))
+                                        {
+                                            <div class="small mt-2 @(row.Status == EmailStatus.Failed ? "text-danger-emphasis" : "text-warning-emphasis")">
+                                                <i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>
+                                                <strong>Son hata</strong> · @(row.LastError ?? "Bu kayıt için hata nedeni saklanmamış.")
+                                            </div>
+                                        }
+                                    </td>
+                                    <td>
+                                        @{ var (label, color) = Status(row.Status); }
+                                        <span class="badge rounded-pill text-@color-emphasis bg-@color-subtle">@label</span>
+                                        @if (row.Status == EmailStatus.Pending && row.Attempts > 0)
+                                        { <div class="small mt-1 text-body-secondary">Sonraki deneme<br />@Time(row.AvailableUtc)</div> }
+                                        @if (row.Status == EmailStatus.Failed && !row.CanRetry)
+                                        { <div class="small mt-1 text-body-secondary">Bu kayıt tekrar gönderime uygun değil.</div> }
+                                    </td>
+                                    <td class="text-center text-nowrap">@row.Attempts / @QueuedEmail.MaxAttempts</td>
+                                    <td class="queue-time">@Time(row.CreatedUtc)</td>
+                                    <td class="queue-time">@Time(row.UpdatedUtc)</td>
+                                    @if (actions)
+                                    {
+                                        <td class="text-end">
+                                            @if (row.CanRetry)
+                                            {
+                                                <button type="button" class="btn btn-sm btn-outline-primary text-nowrap" disabled="@_busy"
+                                                    @onclick="() => ShowConfirmation([row])"><i class="bi bi-arrow-repeat me-1"></i>Tekrar gönder</button>
+                                            }
+                                        </td>
+                                    }
+                                </tr>
+                            }
+                            </tbody>
+                        </table>
+                    </div>
+                    <footer class="d-flex flex-wrap gap-2 justify-content-between align-items-center p-3 border-top">
+                        <span class="small text-body-secondary">@list.Count(_filter) e-posta · Sayfa @Page / @list.Pages(_filter)</span>
+                        <div class="btn-group">
+                            <button class="btn btn-sm btn-outline-secondary" disabled="@(_busy || Page <= 1)" @onclick="() => LoadAsync(Page - 1)">Önceki</button>
+                            <button class="btn btn-sm btn-outline-secondary" disabled="@(_busy || Page >= list.Pages(_filter))" @onclick="() => LoadAsync(Page + 1)">Sonraki</button>
+                        </div>
+                    </footer>
+                }
+            </div>
+        }
+    </div>
+    @if (_confirm.Count > 0)
+    {
+        <div class="modal show d-block bg-dark bg-opacity-50" role="dialog" aria-modal="true" aria-labelledby="retry-title"
+             @onkeydown='e => { if (e.Key == "Escape") CloseConfirmation(); }'>
+            <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="retry-title">@(_confirm.Count == 1 ? "E-postayı tekrar gönder" : "E-postaları tekrar gönder")</h5>
+                        <button class="btn-close" aria-label="Kapat" @onclick="CloseConfirmation" disabled="@_busy"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p><strong>@_confirm.Count e-posta</strong> aynı alıcı ve içerikle tekrar kuyruğa alınacak. Her biri için en fazla @QueuedEmail.MaxAttempts gönderim denemesi yapılacak.</p>
+                        <ul class="list-group list-group-flush">
+                            @foreach (var item in _confirm)
+                            {
+                                <li class="list-group-item px-0 text-break"><strong>@item.Recipient</strong><div class="small">@item.Subject</div></li>
+                            }
+                        </ul>
+                    </div>
+                    <div class="modal-footer">
+                        <button class="btn btn-outline-secondary" @ref="_cancel" @onclick="CloseConfirmation" disabled="@_busy">Vazgeç</button>
+                        <button class="btn btn-primary" @onclick="RetryAsync" disabled="@_busy">Kuyruğa al</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+</section>

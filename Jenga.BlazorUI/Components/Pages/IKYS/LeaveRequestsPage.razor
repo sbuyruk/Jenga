@@ -641,7 +641,7 @@
             LeaveDecision.Approve => "İzin talebi kayıtlara işlendi.",
             _ => "İzin talebi reddedildi."
         };
-        Feedback(result.Value.NotificationFailed ? message + " E-posta bildirimi gönderilemedi." : message,
+        Feedback(result.Value.NotificationFailed ? message + " Bazı e-postalar kuyruğa alınamadı." : message,
             result.Value.NotificationFailed ? "alert-warning" : "alert-success");
         CloseDetail();
         await LoadListAsync();

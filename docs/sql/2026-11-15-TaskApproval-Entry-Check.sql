@@ -5,6 +5,7 @@ SET NOCOUNT ON;
 SELECT expected.TableName, expected.ColumnName,
        CASE WHEN c.column_id IS NULL THEN N'EKSİK' ELSE N'VAR' END AS Durum
 FROM (VALUES
+    (N'PortalToplantiOutbox_Table', N'MessageKind'),
     (N'Harcirah_Table', N'Id'),
     (N'Harcirah_Table', N'KadroGrupId'),
     (N'Harcirah_Table', N'SeriId'),

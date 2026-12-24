@@ -26,7 +26,7 @@ public sealed class TaskApprovalEntryPageTests
         await screen.CallAsync("ConfirmAsync");
         Assert.Equal(1, screen.Saves);
         Assert.Equal(91, screen.Model.Id);
-        Assert.Contains("bildirim gönderilemedi", await screen.HtmlAsync());
+        Assert.Contains("kuyruğa alınamadı", await screen.HtmlAsync());
         Assert.False(screen.Get<bool>("_showSave"));
         await screen.CallAsync("SaveAsync");
         await screen.CallAsync("ConfirmAsync");
@@ -92,7 +92,7 @@ public sealed class TaskApprovalEntryPageTests
                 if (method == "SaveAsync")
                 {
                     Saves++;
-                    return Task.FromResult(Result.Success(new TaskApprovalEntrySaveResult { Id = 91, Warning = warning ? "Görev kaydedildi ancak bildirim gönderilemedi." : null }));
+                    return Task.FromResult(Result.Success(new TaskApprovalEntrySaveResult { Id = 91, Warning = warning ? "Görev kaydedildi ancak bir veya daha fazla bildirim e-postası kuyruğa alınamadı." : null }));
                 }
                 if (method == "DeleteAsync") { Deletes++; return Task.FromResult(Result.Success()); }
                 throw new InvalidOperationException(method);

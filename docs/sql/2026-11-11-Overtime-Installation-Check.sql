@@ -13,7 +13,7 @@ SELECT required.Tablo,
        CASE WHEN OBJECT_ID(N'dbo.' + required.Tablo, N'U') IS NULL
             THEN N'YOK' ELSE N'VAR' END AS Durum
 FROM (VALUES (N'Personel_Table'), (N'IsBilgileri_Table'),
-             (N'OvertimePeriod_Table'), (N'OvertimeEntry_Table'),
+             (N'OvertimePeriod_Table'), (N'OvertimeEntry_Table'), (N'PortalToplantiOutbox_Table'), (N'PortalToplantiDelivery_Table'),
              (N'OvertimeInterval_Table'), (N'OvertimeDelivery_Table'),
              (N'OvertimeSchedule_Table'), (N'OvertimeResult_Table'),
              (N'OvertimeEvent_Table'), (N'OvertimeDelegation_Table')) required(Tablo);

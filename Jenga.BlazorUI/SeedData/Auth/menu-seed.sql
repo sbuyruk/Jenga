@@ -34,3 +34,7 @@ WHEN NOT MATCHED THEN
     VALUES (source.Id, source.Title, source.ParentId, source.Url, source.DisplayOrder, source.IsVisible, source.Aciklama);
 
 SET IDENTITY_INSERT Auth_MenuItem_Table OFF;
+
+IF NOT EXISTS (SELECT 1 FROM Auth_MenuItem_Table WHERE Url = N'/admin/email-queue')
+    INSERT Auth_MenuItem_Table(Title, ParentId, Url, DisplayOrder, IsVisible, Aciklama)
+    VALUES(N'E-posta Kuyruğu', 1, N'/admin/email-queue', 9, 1, N'E-posta gönderimlerini izle ve başarısız gönderimleri tekrarla');

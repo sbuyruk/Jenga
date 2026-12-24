@@ -1,0 +1,7 @@
+@page "/admin/email-queue"
+@rendermode InteractiveServer
+
+<PageTitle>E-posta Kuyruğu · JENGA</PageTitle>
+<PermissionGuard Module="ModuleName.Admin" Operation="Operation.View">
+    <EmailQueuePanel />
+</PermissionGuard>

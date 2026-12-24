@@ -31,7 +31,7 @@ Ardından [mahsup gün sayısı betiğini](sql/2026-11-24-IKYS-YillikIzinMahsupG
 | `LeaveRequests:NotificationGroup` | Yeni talep alıcıları. Varsayılan değer PortalApps’teki `izinonaymailgrubu@tskgv.local`. Boş değer grup bildirimini kapatır. Birden fazla adres noktalı virgülle ayrılır. |
 | `LeaveRequests:PersonnelEmailDomain` | Personelin iletişim kaydında e-posta bulunmadığında kullanılan alan adı. Varsayılan değer `tskgv.local`. |
 
-Bildirimler mevcut `Email:SmtpHost` ve `Email:From` ayarları ile kayıt tamamlandıktan sonra gönderilir. Kişisel girişte bildirim açıktır. İKYS yetkilisi personel adına talep girerken bildirimi formdan seçebilir.
+Bildirimler [ortak e-posta kuyruğuna](EmailQueue.md) kaydedilir. Kişisel girişte bildirim açıktır. İKYS yetkilisi personel adına talep girerken bildirimi formdan seçebilir. Kuyruğa alınamayan adresler için ekranda uyarı gösterilir. SMTP hatalarında PortalApps’in SharePoint görevi gönderimi yeniden dener.
 
 ## Test ortamında geçiş kontrolü
 

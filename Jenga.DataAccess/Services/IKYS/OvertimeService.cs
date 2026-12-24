@@ -1,8 +1,11 @@
 using System.Data;
 using System.Net;
+using System.Net.Mail;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Jenga.DataAccess.Data;
 using Jenga.DataAccess.Services.Common;
+using Jenga.Models.Common;
 using Jenga.Models.Enums;
 using Jenga.Models.IKYS;
 using Jenga.Utility.Logging;
@@ -12,14 +15,16 @@ using Microsoft.EntityFrameworkCore;
 namespace Jenga.DataAccess.Services.IKYS;
 
 public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> factory,
-    IServiceAuthorizationContext authorization, ILogService log, ISmtpEmailSender email) : IOvertimeService
+    IServiceAuthorizationContext authorization, ILogService log) : IOvertimeService
 {
     private const string SentToManagerAction = "Yöneticiye gönderildi";
+    internal const string CancelledAction = "Toplama çağrısı geri çekildi";
+    private const string CancelledWithoutEmailAction = "Toplama çağrısı e-posta gönderilmeden geri çekildi";
 
     private sealed record Actor(int Id, string UserName, string FullName, bool IsHr, List<int> ManagedUnits, List<int> EscalatedUnits)
     {
         public bool IsManager => ManagedUnits.Count > 0 || EscalatedUnits.Count > 0;
-        public List<OvertimeEntry> EntriesToNotify { get; } = [];
+        public List<(OvertimeEntry Entry, OvertimeEvent Event)> EntriesToNotify { get; } = [];
     }
     private sealed class RuleException(Error error) : Exception(error.Message)
     {
@@ -59,9 +64,10 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             if (write)
             {
                 await db.SaveChangesAsync(ct);
+                foreach (var (entry, audit) in actor.EntriesToNotify)
+                    await QueueNotificationAsync(db, entry, audit.Id, organization, ct);
+                if (actor.EntriesToNotify.Count > 0) await db.SaveChangesAsync(ct);
                 await transaction!.CommitAsync(ct);
-                foreach (var entry in actor.EntriesToNotify)
-                    await SendNotificationAsync(db, entry, organization);
             }
             return Result.Success(value);
         }
@@ -75,7 +81,56 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
         }
     }
 
-    private async Task SendNotificationAsync(ApplicationDbContext db, OvertimeEntry entry, List<BirimTanim> organization)
+    private static string? PreferredEmail(string? internet, string? intranet)
+        => (string.IsNullOrWhiteSpace(internet) ? intranet : internet)?.Trim();
+
+    private static (string Subject, string Body) CollectionCallEmail(OvertimePeriod period, string? fullName)
+    {
+        var dates = $"{period.StartDate:dd.MM.yyyy} – {period.EndDate:dd.MM.yyyy}";
+        var addressee = string.IsNullOrWhiteSpace(fullName) ? "Çalışma Arkadaşımız" : WebUtility.HtmlEncode(fullName);
+        var greeting = $"<p>Sayın {addressee},</p>";
+        const string signature = "<p>İyi çalışmalar dileriz.<br><strong>Personel Kısmı</strong></p>";
+        if (period.Status == OvertimePeriodStatus.Cancelled)
+            return ($"Fazla Mesai Toplama Çağrısının İptali ({dates})", $"""
+                {greeting}
+                <p>Daha önce duyurulan <strong>{WebUtility.HtmlEncode(period.Name)}</strong> fazla mesai toplama çağrısı geri çekilmiştir.</p>
+                <p>Bu kapsamda daha önce sisteme girmiş olduğunuz fazla mesai kayıtları korunmaktadır.</p>
+                <p>Yeni toplama çağrısı açıldığında ayrıca bilgilendirileceksiniz.</p>
+                {signature}
+                """);
+        var subject = $"Fazla mesai kayıtları için hatırlatma ({dates})";
+        var body = $"""
+            {greeting}
+            <p><strong>{WebUtility.HtmlEncode(period.Name)}</strong> kapsamında {dates} tarihleri arasındaki fazla mesai kayıtlarını topluyoruz.</p>
+            <p>Bu dönemde fazla mesai yaptıysanız lütfen JENGA'da İKYS İşlemleri menüsünden <a href="https://jenga.tskgv.org.tr/ikys/overtime"><strong>"Fazla Mesai Girişi"</strong></a> ekranını açarak kayıtlarınızı kontrol ediniz.</p>
+            <ul>
+                <li>Eksik kayıtlarınız için <strong>Mesai Ekle</strong> düğmesini kullanınız.</li>
+                <li>Yeni kayıtlarınızı ve taslaklarınızı <strong>Yöneticiye Gönder</strong> düğmesiyle onaya sununuz.</li>
+            </ul>
+            <p>Son teslim tarihi <strong>{period.DueDate:dd.MM.yyyy}</strong> olarak belirlenmiştir.</p>
+            <p>Bu dönemde fazla mesai yapmadıysanız herhangi bir işlem yapmanız gerekmez.</p>
+            {signature}
+            """;
+        return (subject, body);
+    }
+
+    private static void QueueCollectionMail(ApplicationDbContext db, OvertimePeriod period, string address,
+        string? name, int? waitFor = null)
+    {
+        var (subject, body) = CollectionCallEmail(period, name);
+        var topic = period.Status == OvertimePeriodStatus.Cancelled ? EmailQueue.Cancellation : EmailQueue.Collection;
+        var mail = EmailQueue.Enqueue(db, topic, address, subject, body, period.Id);
+        mail.RecipientName = name;
+        if (waitFor.HasValue)
+        {
+            // The SharePoint job releases this message only if the original SMTP call succeeds.
+            mail.Status = EmailStatus.Waiting;
+            mail.DependsOnOutboxId = waitFor;
+        }
+    }
+
+    private async Task QueueNotificationAsync(ApplicationDbContext db, OvertimeEntry entry, int eventId,
+        List<BirimTanim> organization, CancellationToken ct)
     {
         try
         {
@@ -102,36 +157,22 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             }
 
             var contact = await db.IletisimBilgileri_Table.AsNoTracking().Where(x => x.PersonelId == recipientId)
-                .Select(x => new { x.InternetEPosta, x.IntranetEPosta }).FirstOrDefaultAsync();
-            var address = string.IsNullOrWhiteSpace(contact?.InternetEPosta) ? contact?.IntranetEPosta : contact.InternetEPosta;
-            if (string.IsNullOrWhiteSpace(address))
+                .Select(x => new { x.InternetEPosta, x.IntranetEPosta }).FirstOrDefaultAsync(ct);
+            var recipient = PreferredEmail(contact?.InternetEPosta, contact?.IntranetEPosta);
+            if (string.IsNullOrWhiteSpace(recipient))
             {
                 log.LogWarning($"Fazla mesai e-postası için alıcı adresi bulunamadı. Kayıt {entry.Id}, durum {entry.Status.Label()}.");
                 return;
             }
 
-            var smtpHost = await GetSmtpHostAsync(db);
-            var recipient = address.Trim();
-            if (await email.TrySendViaAsync(smtpHost, [recipient], subject, body))
-                log.LogInfo($"Fazla mesai e-postası SMTP sunucusu tarafından kabul edildi. Kayıt {entry.Id}, alıcı {recipient.ReplaceLineEndings(" ")}, durum {entry.Status.Label()}.");
-            else
-                log.LogWarning($"Fazla mesai e-postası gönderilemedi. Kayıt {entry.Id}, durum {entry.Status.Label()}.");
+            // Corrections and resubmissions on the same entry are separate notifications.
+            EmailQueue.Enqueue(db, EmailQueue.Entry, recipient, subject, body, eventId);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
-            log.LogException(ex, nameof(SendNotificationAsync), $"Fazla mesai e-postası gönderilemedi. Kayıt {entry.Id}.");
+            log.LogException(ex, nameof(QueueNotificationAsync), $"Fazla mesai e-postası kuyruğa alınamadı. Kayıt {entry.Id}.");
         }
-    }
-
-    private static async Task<string> GetSmtpHostAsync(ApplicationDbContext db)
-    {
-        const string key = "SMTP Adresi";
-        var hosts = await db.Database.SqlQuery<string?>($"""
-            SELECT Deger AS Value FROM OrtakParametre_Table
-            WHERE Anahtar = {key} ORDER BY Sira, Deger
-            """).ToListAsync();
-        var host = hosts.FirstOrDefault();
-        return string.IsNullOrWhiteSpace(host) ? "10.150.8.15" : host.Trim();
     }
 
     private static void CheckVersion(byte[] current, byte[] expected)
@@ -231,10 +272,13 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             return true;
         }, cancellationToken);
 
-    private static void Audit(ApplicationDbContext db, string action, string details, int? entryId = null, int? periodId = null)
-        => db.OvertimeEvents.Add(new() { EntryId = entryId, PeriodId = periodId, Action = action, Details = details });
+    private static OvertimeEvent Audit(ApplicationDbContext db, string action, string details, int? entryId = null, int? periodId = null)
+        => db.OvertimeEvents.Add(new() { EntryId = entryId, PeriodId = periodId, Action = action, Details = details }).Entity;
 
-    private static IQueryable<OvertimePeriod> PeriodHeaders(ApplicationDbContext db) => db.OvertimePeriods.Select(x => new OvertimePeriod
+    private static IQueryable<OvertimePeriod> ActivePeriods(ApplicationDbContext db)
+        => db.OvertimePeriods.Where(x => x.Status != OvertimePeriodStatus.Cancelled);
+
+    private static IQueryable<OvertimePeriod> PeriodHeaders(ApplicationDbContext db) => ActivePeriods(db).Select(x => new OvertimePeriod
     {
         Id = x.Id, Name = x.Name, StartDate = x.StartDate, EndDate = x.EndDate, DueDate = x.DueDate,
         Status = x.Status, SignatureRevision = x.SignatureRevision, Version = x.Version, FinalizedAt = x.FinalizedAt,
@@ -297,7 +341,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             var deliveries = db.OvertimeDeliveries.AsNoTracking();
             if (scope != "hr") deliveries = deliveries.Where(x => x.ManagerId == actor.Id);
             var deliveryRows = await (from delivery in deliveries
-                join period in db.OvertimePeriods on delivery.PeriodId equals period.Id
+                join period in ActivePeriods(db) on delivery.PeriodId equals period.Id
                 where period.EndDate >= start.Date && period.StartDate <= end.Date
                 orderby delivery.UnitName
                 select new
@@ -321,6 +365,36 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
                 Deliveries = deliveryRows.Select(x => x.Delivery).ToList()
             };
             if (scope == "hr")
+            {
+                var periodIds = result.Periods.Select(p => p.Id).ToList();
+                var counts = await db.EmailQueue.Where(x => x.Topic == EmailQueue.Collection
+                        && x.BatchId.HasValue && periodIds.Contains(x.BatchId.Value))
+                    .GroupBy(x => x.BatchId!.Value)
+                    .Select(g => new { Id = g.Key, Total = g.Count(), Accepted = g.Count(x => x.Status == EmailStatus.Sent),
+                        Pending = g.Count(x => x.Status == EmailStatus.Pending || x.Status == EmailStatus.Processing) })
+                    .ToDictionaryAsync(x => x.Id, cancellationToken);
+                foreach (var period in result.Periods)
+                {
+                    if (!counts.TryGetValue(period.Id, out var count)) continue;
+                    period.RecipientCount = count.Total;
+                    period.AcceptedCount = count.Accepted;
+                    period.QueuedCount = count.Pending;
+                }
+                var cancellations = db.EmailQueue.Where(m => m.Topic == EmailQueue.Cancellation);
+                result.CancelledCalls = await (from period in db.OvertimePeriods
+                    join audit in db.OvertimeEvents on period.Id equals audit.PeriodId
+                    where period.Status == OvertimePeriodStatus.Cancelled
+                        && (audit.Action == CancelledAction || audit.Action == CancelledWithoutEmailAction)
+                        && period.EndDate >= start.Date && period.StartDate <= end.Date
+                    orderby audit.Id descending
+                    select new CancelledOvertimeCall(period.Id, period.Name, period.StartDate, period.EndDate,
+                        audit.Details, audit.Olusturan, audit.OlusturmaTarihi,
+                        cancellations.Count(m => m.BatchId == period.Id && m.Status != EmailStatus.Waiting && m.Status != EmailStatus.Cancelled),
+                        cancellations.Count(m => m.BatchId == period.Id && m.Status == EmailStatus.Sent),
+                        cancellations.Count(m => m.BatchId == period.Id && (m.Status == EmailStatus.Pending || m.Status == EmailStatus.Processing)),
+                        cancellations.Any(m => m.BatchId == period.Id && m.Status == EmailStatus.Waiting))).ToListAsync(cancellationToken);
+            }
+            if (scope == "hr")
                 result.ExternalInstitutions = await db.Personel_Table.AsNoTracking()
                     .Where(x => x.Tipi == PersonelTipi.KadroHarici && x.IsBilgileri.CalismaDurumu == CalismaDurumu.Calisiyor)
                     .OrderBy(x => x.Adi).ThenBy(x => x.Soyadi)
@@ -338,7 +412,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
 
     private static async Task EnsureOpen(ApplicationDbContext db, int unitId, DateTime date, CancellationToken ct)
     {
-        var period = await db.OvertimePeriods.Where(x => x.StartDate <= date && x.EndDate >= date).SingleOrDefaultAsync(ct);
+        var period = await ActivePeriods(db).Where(x => x.StartDate <= date && x.EndDate >= date).SingleOrDefaultAsync(ct);
         if (period is null) return;
         Require(period.Status == OvertimePeriodStatus.Collecting, "Bu tarih imzaya çıkarılmış veya kesinleşmiş bir döneme ait.");
         var delivery = await db.OvertimeDeliveries.SingleOrDefaultAsync(x => x.PeriodId == period.Id && x.UnitId == unitId, ct);
@@ -447,10 +521,13 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
         }
         var info = await db.IsBilgileri_Table.AsNoTracking().Include(x => x.BirimTanim).Include(x => x.UnvanTanim)
             .SingleOrDefaultAsync(x => x.PersonelId == personelId, cancellationToken);
-        Require(info?.BirimId is not null && info.UnvanId is not null && info.BirimTanim?.Aktif == true, "Aktif birim ve unvan bilgilerinizin tamamlanması gerekiyor.");
-        var hours = await db.OvertimeSchedules.Where(x => x.TitleId == info!.UnvanId).Select(x => (int?)x.WeeklyHours).SingleOrDefaultAsync(cancellationToken);
+        Require(info is not null, "Personelin iş bilgileri bulunamadı. İK ile görüşün.");
+        Require(info!.BirimId.HasValue && info.BirimTanim is not null, "Personelin birim bilgisi eksik veya geçersiz. İK ile görüşün.");
+        Require(info.BirimTanim!.Aktif == true, $"“{info.BirimTanim.Adi}” birimi aktif değil. İK’dan personelin birim kaydını güncellemesini isteyin.");
+        Require(info.UnvanId.HasValue, "Personelin unvanı tanımlanmamış. İK ile görüşün.");
+        var hours = await db.OvertimeSchedules.Where(x => x.TitleId == info.UnvanId).Select(x => (int?)x.WeeklyHours).SingleOrDefaultAsync(cancellationToken);
         Require(hours is 40 or 45, "Unvanınızın 40/45 saat çalışma grubu İK tarafından tanımlanmalıdır.");
-        await EnsureOpen(db, info!.BirimId!.Value, input.WorkDate.Date, cancellationToken);
+        await EnsureOpen(db, info.BirimId!.Value, input.WorkDate.Date, cancellationToken);
         var existing = await db.OvertimeEntries.Where(x => x.PersonelId == personelId && x.WorkDate == input.WorkDate.Date && x.Id != input.Id)
             .Select(x => new { x.Status, x.PeriodId }).SingleOrDefaultAsync(cancellationToken);
         if (existing is not null)
@@ -491,8 +568,8 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
         if (isNew) db.OvertimeEntries.Add(entry);
         else db.Entry(entry).Property(x => x.Reason).IsModified = true;
         await db.SaveChangesAsync(cancellationToken);
-        Audit(db, input.Submit ? SentToManagerAction : "Taslak kaydedildi", JsonSerializer.Serialize(new { Before = before, After = EntrySnapshot(entry) }), entry.Id);
-        if (input.Submit && entry.NotifyByEmail) actor.EntriesToNotify.Add(entry);
+        var audit = Audit(db, input.Submit ? SentToManagerAction : "Taslak kaydedildi", JsonSerializer.Serialize(new { Before = before, After = EntrySnapshot(entry) }), entry.Id);
+        if (input.Submit && entry.NotifyByEmail) actor.EntriesToNotify.Add((entry, audit));
         return entry.Id;
     }
 
@@ -545,8 +622,8 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             await EnsureOpen(db, entry.UnitId, entry.WorkDate, cancellationToken);
             entry.Status = decision;
             entry.ReviewReason = reason.Trim();
-            Audit(db, decision.Label(), reason.Trim(), entryId);
-            if (entry.NotifyByEmail) actor.EntriesToNotify.Add(entry);
+            var audit = Audit(db, decision.Label(), reason.Trim(), entryId);
+            if (entry.NotifyByEmail) actor.EntriesToNotify.Add((entry, audit));
             return true;
         }, cancellationToken);
 
@@ -562,25 +639,116 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             return history;
         }, cancellationToken);
 
-    public Task<Result<int>> CreatePeriodAsync(string name, DateTime start, DateTime end, DateTime dueDate, CancellationToken cancellationToken = default)
+    private static string? ValidAddress(string? value)
+        => MailAddress.TryCreate(value, out var address) && address.Address.Length <= 320 ? address.Address : null;
+
+    private sealed class CollectionRecipient
+    {
+        public required int PersonelId { get; init; }
+        public required string Address { get; init; }
+        public string? FullName { get; set; }
+    }
+
+    private sealed record CollectionPlan(OvertimeCollectionPreview Preview, List<BirimTanim> Units,
+        List<CollectionRecipient> Recipients, List<int> Missing);
+
+    private static async Task<CollectionPlan> PlanCollectionAsync(ApplicationDbContext db, Actor actor, string name,
+        DateTime start, DateTime end, DateTime dueDate, bool sendEmail, CancellationToken ct)
+    {
+        Hr(actor);
+        Require(!string.IsNullOrWhiteSpace(name) && name.Trim().Length <= 200, "Dönem adı zorunludur (en fazla 200 karakter).");
+        Require(start.DayOfWeek == DayOfWeek.Monday && end.DayOfWeek == DayOfWeek.Sunday && end.Date >= start.Date && (end.Date - start.Date).TotalDays <= 370,
+            "Dönem Pazartesi başlayıp Pazar bitmeli, en az bir tam hafta ve en fazla bir yıl olmalıdır.");
+        Require(dueDate.Date >= end.Date, "Son teslim tarihi dönem bitişinden önce olamaz.");
+        Require(!await ActivePeriods(db).AnyAsync(x => x.StartDate <= end.Date && x.EndDate >= start.Date, ct), "Bu tarihlerle çakışan bir dönem var.");
+        var units = await db.BirimTanim_Table.AsNoTracking().Where(x => x.Aktif == true &&
+            (db.IsBilgileri_Table.Any(i => i.BirimId == x.Id) || db.OvertimeEntries.Any(e => e.UnitId == x.Id && e.WorkDate >= start.Date && e.WorkDate <= end.Date)))
+            .ToListAsync(ct);
+        Require(units.Count > 0, "Döneme alınabilecek aktif personel birimi bulunamadı.");
+        if (!sendEmail)
+            return new(new OvertimeCollectionPreview(name.Trim(), start.Date, end.Date, dueDate.Date,
+                0, 0, 0, "", SendEmail: false), units, [], []);
+
+        var contacts = await (from id in WorkingPersonIds(db)
+            join employee in db.Personel_Table on id equals employee.Id
+            join contact in db.IletisimBilgileri_Table on id equals contact.PersonelId into matches
+            from contact in matches.DefaultIfEmpty()
+            orderby id, contact.Id
+            select new { PersonelId = id, employee.Adi, employee.Soyadi, contact.InternetEPosta, contact.IntranetEPosta }).ToListAsync(ct);
+        var byAddress = new Dictionary<string, CollectionRecipient>(StringComparer.OrdinalIgnoreCase);
+        var missing = new List<int>();
+        var duplicates = 0;
+        foreach (var person in contacts.GroupBy(x => x.PersonelId))
+        {
+            var address = person.Select(x => ValidAddress(x.InternetEPosta) ?? ValidAddress(x.IntranetEPosta)).FirstOrDefault(x => x != null);
+            if (address is null) missing.Add(person.Key);
+            else if (byAddress.TryGetValue(address, out var shared))
+            {
+                // A shared mailbox must not be addressed to just one of its owners.
+                shared.FullName = null;
+                duplicates++;
+            }
+            else
+            {
+                var employee = person.First();
+                byAddress.Add(address, new() { PersonelId = person.Key, Address = address,
+                    FullName = $"{employee.Adi?.Trim()} {employee.Soyadi?.Trim()}".Trim() });
+            }
+        }
+        var recipients = byAddress.Values.ToList();
+        var snapshot = JsonSerializer.SerializeToUtf8Bytes(recipients.Select(x => new { x.PersonelId, x.Address, x.FullName }));
+        var preview = new OvertimeCollectionPreview(name.Trim(), start.Date, end.Date, dueDate.Date,
+            recipients.Count, missing.Count, duplicates, Convert.ToHexString(SHA256.HashData(snapshot)));
+        return new(preview, units, recipients, missing);
+    }
+
+    public Task<Result<OvertimeCollectionPreview>> PreviewPeriodAsync(string name, DateTime start, DateTime end, DateTime dueDate, bool sendEmail = true, CancellationToken cancellationToken = default)
+        => Run(false, async (db, actor) =>
+            (await PlanCollectionAsync(db, actor, name, start, end, dueDate, sendEmail, cancellationToken)).Preview, cancellationToken);
+
+    public Task<Result<int>> CreatePeriodAsync(OvertimeCollectionPreview confirmation, CancellationToken cancellationToken = default)
+        => Run(true, async (db, actor) =>
+        {
+            var plan = await PlanCollectionAsync(db, actor, confirmation.Name, confirmation.Start, confirmation.End, confirmation.DueDate, confirmation.SendEmail, cancellationToken);
+            Require(confirmation == plan.Preview, "Alıcı listesi değişti. Çağrıyı yeniden önizleyip onaylayın.");
+            var period = new OvertimePeriod { Name = confirmation.Name, StartDate = confirmation.Start, EndDate = confirmation.End, DueDate = confirmation.DueDate };
+            db.OvertimePeriods.Add(period);
+            await db.SaveChangesAsync(cancellationToken);
+            db.OvertimeDeliveries.AddRange(plan.Units.Select(x => new OvertimeDelivery { PeriodId = period.Id, UnitId = x.Id, UnitName = x.Adi ?? "", ManagerId = x.AmirId }));
+            foreach (var id in plan.Missing)
+                log.LogWarning($"Fazla mesai toplama çağrısı için e-posta adresi bulunamadı. Dönem {period.Id}, personel {id}.");
+            foreach (var recipient in plan.Recipients)
+                QueueCollectionMail(db, period, recipient.Address, recipient.FullName);
+            var notification = confirmation.SendEmail ? $"alıcı sayısı {plan.Recipients.Count}" : "e-posta gönderimi kapalı";
+            Audit(db, "Toplama çağrısı açıldı", $"{period.Name}: {period.StartDate:dd.MM.yyyy}–{period.EndDate:dd.MM.yyyy}; son teslim {period.DueDate:dd.MM.yyyy}; {notification}", periodId: period.Id);
+            return period.Id;
+        }, cancellationToken);
+
+    public Task<Result<bool>> CancelPeriodAsync(int periodId, byte[] version, string reason, bool sendEmail = true, CancellationToken cancellationToken = default)
         => Run(true, async (db, actor) =>
         {
             Hr(actor);
-            Require(!string.IsNullOrWhiteSpace(name) && name.Trim().Length <= 200, "Dönem adı zorunludur (en fazla 200 karakter).");
-            Require(start.DayOfWeek == DayOfWeek.Monday && end.DayOfWeek == DayOfWeek.Sunday && end.Date >= start.Date && (end - start).TotalDays <= 370,
-                "Dönem Pazartesi başlayıp Pazar bitmeli, en az bir tam hafta ve en fazla bir yıl olmalıdır.");
-            Require(dueDate.Date >= end.Date, "Son teslim tarihi dönem bitişinden önce olamaz.");
-            Require(!await db.OvertimePeriods.AnyAsync(x => x.StartDate <= end.Date && x.EndDate >= start.Date, cancellationToken), "Bu tarihlerle çakışan bir dönem var.");
-            var units = await db.BirimTanim_Table.AsNoTracking().Where(x => x.Aktif == true &&
-                (db.IsBilgileri_Table.Any(i => i.BirimId == x.Id) || db.OvertimeEntries.Any(e => e.UnitId == x.Id && e.WorkDate >= start.Date && e.WorkDate <= end.Date)))
-                .ToListAsync(cancellationToken);
-            Require(units.Count > 0, "Döneme alınabilecek aktif personel birimi bulunamadı.");
-            var period = new OvertimePeriod { Name = name.Trim(), StartDate = start.Date, EndDate = end.Date, DueDate = dueDate.Date };
-            db.OvertimePeriods.Add(period);
-            await db.SaveChangesAsync(cancellationToken);
-            db.OvertimeDeliveries.AddRange(units.Select(x => new OvertimeDelivery { PeriodId = period.Id, UnitId = x.Id, UnitName = x.Adi ?? "", ManagerId = x.AmirId }));
-            Audit(db, "Toplama çağrısı açıldı", $"{period.Name}: {start:dd.MM.yyyy}–{end:dd.MM.yyyy}; son teslim {dueDate:dd.MM.yyyy}", periodId: period.Id);
-            return period.Id;
+            Require(!string.IsNullOrWhiteSpace(reason) && reason.Length <= 2000, "Geri çekme gerekçesi zorunludur (en fazla 2000 karakter).");
+            var period = await CollectingPeriod(db, periodId, cancellationToken);
+            CheckVersion(period.Version, version);
+            Require(!await db.OvertimeDeliveries.AnyAsync(x => x.PeriodId == periodId && x.Status != OvertimeDeliveryStatus.Requested, cancellationToken)
+                && !await db.OvertimeEntries.AnyAsync(x => x.PeriodId == periodId, cancellationToken)
+                && !await db.OvertimeResults.AnyAsync(x => x.PeriodId == periodId, cancellationToken),
+                "Önce sabitlenmiş birim çizelgelerini ve varsa evrak teslimlerini geri alın.");
+            await EmailQueue.CancelBatchAsync(db, EmailQueue.Collection, periodId, cancellationToken);
+            period.Status = OvertimePeriodStatus.Cancelled;
+            Audit(db, sendEmail ? CancelledAction : CancelledWithoutEmailAction, reason.Trim(), periodId: periodId);
+            if (sendEmail)
+            {
+                var originals = await db.EmailQueue.Where(m => m.Topic == EmailQueue.Collection && m.BatchId == periodId
+                        && (m.Status == EmailStatus.Processing || (m.Status == EmailStatus.Sent &&
+                            db.EmailDeliveries.Any(d => d.OutboxId == m.Id && d.Recipient == m.Recipient))))
+                    .Select(m => new { m.Id, m.Recipient, m.RecipientName, m.Status }).ToListAsync(cancellationToken);
+                foreach (var original in originals)
+                    QueueCollectionMail(db, period, original.Recipient, original.RecipientName,
+                        original.Status == EmailStatus.Processing ? original.Id : null);
+            }
+            return true;
         }, cancellationToken);
 
     private static async Task<OvertimePeriod> CollectingPeriod(ApplicationDbContext db, int id, CancellationToken ct)
@@ -626,6 +794,12 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
         }, cancellationToken);
 
     public Task<Result<bool>> ReopenUnitAsync(int deliveryId, byte[] version, string reason, CancellationToken cancellationToken = default)
+        => ResetUnitAsync(deliveryId, version, reason, true, cancellationToken);
+
+    public Task<Result<bool>> ReleaseUnitAsync(int deliveryId, byte[] version, string reason, CancellationToken cancellationToken = default)
+        => ResetUnitAsync(deliveryId, version, reason, false, cancellationToken);
+
+    private Task<Result<bool>> ResetUnitAsync(int deliveryId, byte[] version, string reason, bool requestCorrection, CancellationToken cancellationToken)
         => Run(true, async (db, actor) =>
         {
             Hr(actor);
@@ -639,13 +813,16 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             foreach (var entry in entries)
             {
                 entry.PeriodId = null;
+                if (!requestCorrection) continue;
                 entry.Status = OvertimeEntryStatus.Correction;
                 entry.ReviewReason = reason.Trim();
                 Audit(db, "İK düzeltmeye açtı", reason.Trim(), entry.Id, delivery.PeriodId);
             }
+            if (!requestCorrection && delivery.Status == OvertimeDeliveryStatus.Received)
+                Audit(db, "İmzalı evrak teslimi geri alındı", $"{delivery.UnitName}: {reason.Trim()}", periodId: delivery.PeriodId);
             delivery.Status = OvertimeDeliveryStatus.Requested;
             delivery.IssuedAt = delivery.ReceivedAt = null;
-            Audit(db, "Birim yeniden açıldı", $"{delivery.UnitName}: {reason.Trim()}. Önceki çıktı geçersizdir.", periodId: delivery.PeriodId);
+            Audit(db, requestCorrection ? "Birim yeniden açıldı" : "Birim çizelgesi geri alındı", $"{delivery.UnitName}: {reason.Trim()}. Önceki çıktı geçersizdir.", periodId: delivery.PeriodId);
             return true;
         }, cancellationToken);
 
@@ -981,7 +1158,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
         => Run(false, async (db, actor) =>
         {
             Hr(actor);
-            var file = await db.OvertimePeriods.AsNoTracking().Where(x => x.Id == periodId)
+            var file = await ActivePeriods(db).AsNoTracking().Where(x => x.Id == periodId)
                 .Select(x => new { x.SignedFileName, x.SignedContentType, x.SignedDocument }).SingleOrDefaultAsync(cancellationToken);
             Require(file?.SignedDocument is { Length: > 0 }, "İmzalı belge bulunamadı.");
             return (string.IsNullOrEmpty(file!.SignedFileName) ? "imzali-belge" : file.SignedFileName,

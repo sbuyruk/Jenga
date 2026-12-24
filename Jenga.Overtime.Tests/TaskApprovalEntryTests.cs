@@ -1,6 +1,7 @@
 using Jenga.DataAccess.Data;
 using Jenga.DataAccess.Services.Common;
 using Jenga.DataAccess.Services.IKYS;
+using Jenga.Models.Common;
 using Jenga.Models.Enums;
 using Jenga.Models.IKYS;
 using Jenga.Utility.Logging;
@@ -78,13 +79,16 @@ public sealed class TaskApprovalEntryTests
         Assert.Equal(0, saved.AmirOnayi);
         Assert.False(saved.Odendi);
         Assert.Equal("actor", saved.Olusturan);
-        Assert.Equal(2, data.Email.Messages.Count);
-        Assert.Contains(data.Email.Messages, x => x.Recipients.SequenceEqual(["worker@example.test"]) && x.Body.Contains("/ikys/task-approvals/personal"));
-        Assert.Contains(data.Email.Messages, x => x.Recipients.Contains("manager@example.test") && x.Recipients.Contains("group@example.test"));
+        var messages = await db.EmailQueue.ToListAsync();
+        Assert.Equal(3, messages.Count);
+        Assert.All(messages, x => Assert.Equal((saved.Id, EmailStatus.Pending), (x.BatchId, x.Status)));
+        Assert.Contains(messages, x => x.Recipient == "worker@example.test" && x.HtmlBody.Contains("/ikys/task-approvals/personal"));
+        Assert.Contains(messages, x => x.Recipient == "manager@example.test" && x.HtmlBody.Contains("/ikys/pending-approvals"));
+        Assert.Contains(messages, x => x.Recipient == "group@example.test" && x.HtmlBody.Contains("/ikys/pending-approvals"));
         saved.GorevinSebebi = "Güncellendi";
         var update = Request(1); update.Model = saved;
         Assert.True((await data.Service().SaveAsync(update)).IsSuccess);
-        Assert.Equal(2, data.Email.Messages.Count);
+        Assert.Equal(3, await db.EmailQueue.CountAsync());
     }
 
     [Theory]
@@ -99,8 +103,9 @@ public sealed class TaskApprovalEntryTests
         Assert.True(result.IsSuccess, result.Error.Message);
         await using var db = data.CreateDbContext();
         Assert.Equal(expectedStatus, (await db.GorevOnay_Table.SingleAsync(x => x.Id == result.Value.Id)).AmirOnayi);
-        Assert.DoesNotContain(data.Email.Messages, x => x.Recipients.Contains("group@example.test"));
-        Assert.Contains(data.Email.Messages, x => x.Body.Contains("/ikys/task-approvals/personal"));
+        var messages = await db.EmailQueue.ToListAsync();
+        Assert.DoesNotContain(messages, x => x.Recipient == "group@example.test");
+        Assert.Contains(messages, x => x.HtmlBody.Contains("/ikys/task-approvals/personal"));
     }
 
     [Fact]
@@ -142,10 +147,24 @@ public sealed class TaskApprovalEntryTests
     }
 
     [Fact]
+    public async Task InvalidGroupMemberDoesNotSuppressValidRecipientsAndManagerIsNotDuplicated()
+    {
+        await using var data = await EntryDatabase.CreateAsync();
+        var result = await data.Service(group: "MANAGER@example.test;mailbox@example.test;bad address").SaveAsync(Request(1));
+        Assert.True(result.IsSuccess);
+        Assert.Contains("kuyruğa alınamadı", result.Value.Warning);
+        await using var db = data.CreateDbContext();
+        Assert.Equal(3, await db.EmailQueue.CountAsync());
+        Assert.Equal(1, await db.EmailQueue.CountAsync(m => m.Recipient == "manager@example.test"));
+        Assert.Equal(1, await db.EmailQueue.CountAsync(m => m.Recipient == "mailbox@example.test"));
+    }
+
+    [Fact]
     public async Task NotificationFailureDoesNotUndoSaveAndPaidRecordCannotBeChangedOrDeleted()
     {
         await using var data = await EntryDatabase.CreateAsync();
-        data.Email.Fail = true;
+        await using (var setup = data.CreateDbContext())
+            await setup.Database.ExecuteSqlRawAsync("CREATE TRIGGER FailMail BEFORE INSERT ON PortalToplantiOutbox_Table BEGIN SELECT RAISE(ABORT, 'test'); END;");
         var result = await data.Service().SaveAsync(Request(1));
         Assert.True(result.IsSuccess, result.Error.Message);
         Assert.NotNull(result.Value.Warning);
@@ -248,28 +267,16 @@ public sealed class TaskApprovalEntryTests
         public Task<string?> GetUserNameAsync(CancellationToken cancellationToken = default) => Task.FromResult<string?>("actor");
         public Task<IReadOnlyList<int>> GetAuthorizedRegionIdsAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<int>>([]);
     }
-    private sealed class Mail : IEmailService
-    {
-        public bool Fail;
-        public List<(string[] Recipients, string Body)> Messages { get; } = [];
-        public Task SendAsync(string to, string subject, string body, CancellationToken cancellationToken = default) => SendAsync([to], subject, body, cancellationToken);
-        public Task SendAsync(IEnumerable<string> recipients, string subject, string body, CancellationToken cancellationToken = default)
-        {
-            if (Fail) throw new InvalidOperationException("SMTP test error");
-            Messages.Add((recipients.ToArray(), body)); return Task.CompletedTask;
-        }
-    }
     private sealed class EntryDatabase : IDbContextFactory<ApplicationDbContext>, IAsyncDisposable
     {
         private readonly SqliteConnection _connection = new("Data Source=:memory:");
-        public Mail Email { get; } = new();
         public ApplicationDbContext CreateDbContext() => new Context(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(_connection).Options);
-        public TaskApprovalEntryService Service(bool manage = false)
+        public TaskApprovalEntryService Service(bool manage = false, string group = "group@example.test")
         {
             var auth = new Auth(manage);
             var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-            { ["TaskApproval:BaseUrl"] = "https://jenga.example.test", ["TaskApproval:NotificationGroup"] = "group@example.test" }).Build();
-            return new(this, NullLogService.Instance, new GorevOnayService(this, NullLogService.Instance, Email, auth), auth, Email, config);
+            { ["TaskApproval:BaseUrl"] = "https://jenga.example.test", ["TaskApproval:NotificationGroup"] = group }).Build();
+            return new(this, NullLogService.Instance, new GorevOnayService(this, NullLogService.Instance, auth), auth, config);
         }
         public static async Task<EntryDatabase> CreateAsync()
         {
@@ -297,7 +304,7 @@ public sealed class TaskApprovalEntryTests
             protected override void OnModelCreating(ModelBuilder modelBuilder)
             {
                 base.OnModelCreating(modelBuilder);
-                var keep = new HashSet<Type> { typeof(Personel), typeof(IsBilgileri), typeof(BirimTanim), typeof(UnvanTanim), typeof(GorevTanim), typeof(GorevOnay), typeof(IletisimBilgileri), typeof(Harcirah) };
+                var keep = new HashSet<Type> { typeof(QueuedEmail), typeof(Personel), typeof(IsBilgileri), typeof(BirimTanim), typeof(UnvanTanim), typeof(GorevTanim), typeof(GorevOnay), typeof(IletisimBilgileri), typeof(Harcirah) };
                 foreach (var type in modelBuilder.Model.GetEntityTypes().Select(x => x.ClrType).Where(x => !keep.Contains(x)).ToList()) modelBuilder.Ignore(type);
             }
         }

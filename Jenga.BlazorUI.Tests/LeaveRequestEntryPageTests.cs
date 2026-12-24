@@ -93,7 +93,7 @@ public sealed class LeaveRequestEntryPageTests
         Assert.Equal(expectedToast switch
         {
             ToastType.Error => "Personel seçiniz.",
-            ToastType.Warning => "İzin talebi gönderildi. E-posta bildirimi gönderilemedi.",
+            ToastType.Warning => "İzin talebi gönderildi. Bazı e-postalar kuyruğa alınamadı.",
             _ => futureOffset ? "Mahsup dilekçesi oluşturuldu." : "İzin talebi gönderildi."
         }, notification.Message);
 

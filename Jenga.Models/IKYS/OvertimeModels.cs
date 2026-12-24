@@ -7,7 +7,7 @@ using Jenga.Models.Enums;
 namespace Jenga.Models.IKYS;
 
 public enum OvertimeEntryStatus { Draft, Pending, Approved, Rejected, Correction }
-public enum OvertimePeriodStatus { Collecting, AwaitingSignature, Finalized }
+public enum OvertimePeriodStatus { Collecting, AwaitingSignature, Finalized, Cancelled }
 public enum OvertimeDeliveryStatus { Requested, Issued, Received }
 
 [Table("OvertimeEntry_Table")]
@@ -44,6 +44,9 @@ public sealed class OvertimeInterval
 [Table("OvertimePeriod_Table")]
 public sealed class OvertimePeriod : BaseModel
 {
+    [NotMapped] public int RecipientCount { get; set; }
+    [NotMapped] public int AcceptedCount { get; set; }
+    [NotMapped] public int QueuedCount { get; set; }
     [Required, MaxLength(200)] public string Name { get; set; } = "";
     [Column(TypeName = "date")] public DateTime StartDate { get; set; }
     [Column(TypeName = "date")] public DateTime EndDate { get; set; }
@@ -56,6 +59,13 @@ public sealed class OvertimePeriod : BaseModel
     public byte[]? SignedDocument { get; set; }
     [Timestamp] public byte[] Version { get; set; } = [];
 }
+
+public sealed record OvertimeCollectionPreview(string Name, DateTime Start, DateTime End, DateTime DueDate,
+    int RecipientCount, int MissingCount, int DuplicateCount, string RecipientFingerprint, bool SendEmail = true);
+
+public sealed record CancelledOvertimeCall(int Id, string Name, DateTime Start, DateTime End,
+    string Reason, string? CancelledBy, DateTime? CancelledAt, int NotificationCount, int AcceptedCount,
+    int QueuedCount = 0, bool WaitingForReceipt = false);
 
 [Table("OvertimeDelivery_Table")]
 public sealed class OvertimeDelivery : BaseModel
@@ -154,6 +164,7 @@ public sealed class OvertimeWorkspace
     public bool IsManager { get; set; }
     public List<OvertimeEntry> Entries { get; set; } = [];
     public List<OvertimePeriod> Periods { get; set; } = [];
+    public List<CancelledOvertimeCall> CancelledCalls { get; set; } = [];
     public List<OvertimeDelivery> Deliveries { get; set; } = [];
     public List<OvertimeTitleOption> Titles { get; set; } = [];
     public List<OvertimePersonOption> DelegatedPeople { get; set; } = [];
@@ -225,7 +236,8 @@ public static class OvertimeDisplay
     public static string Label(this OvertimePeriodStatus status) => status switch
     {
         OvertimePeriodStatus.Collecting => "Birimlerden toplanıyor",
-        OvertimePeriodStatus.AwaitingSignature => "GMY ıslak imzasında", _ => "Kesinleşti"
+        OvertimePeriodStatus.AwaitingSignature => "GMY ıslak imzasında",
+        OvertimePeriodStatus.Cancelled => "İptal Edildi", _ => "Kesinleşti"
     };
     public static string Label(this OvertimeDeliveryStatus status) => status switch
     {

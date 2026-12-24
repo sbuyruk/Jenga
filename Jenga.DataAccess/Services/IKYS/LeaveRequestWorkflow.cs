@@ -15,7 +15,6 @@ public sealed partial class LeaveRequestWorkflow(
     IDbContextFactory<ApplicationDbContext> dbFactory,
     IServiceAuthorizationContext authorization,
     ILogService log,
-    IEmailService email,
     IConfiguration configuration) : ILeaveRequestWorkflow
 {
     private static readonly Error AccessDenied = Error.Forbidden("Bu izin talebi işlemi için yetkiniz bulunmuyor.");
@@ -282,8 +281,8 @@ public sealed partial class LeaveRequestWorkflow(
         if (personnelOffice) request.EPostaGonder = input.Notify;
         else if (existing is null) request.EPostaGonder = true;
         await db.SaveChangesAsync(ct);
+        var failed = existing is null && request.EPostaGonder == true && !await QueueNotificationsAsync(db, request, person, null, ct);
         await transaction.CommitAsync(ct);
-        var failed = existing is null && request.EPostaGonder == true && !await NotifyAsync(request, person, null);
         return new LeaveWriteResult(request.Id, failed);
     }, cancellationToken);
 
