@@ -85,6 +85,41 @@ public sealed class OvertimeReportTests
     }
 
     [Fact]
+    public async Task HrCollectionShowsOnlyNonzeroStatusCountsForUnitsWithoutApprovals()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton<IJSRuntime, TestJs>();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new TestRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var page = new OvertimeHrPage();
+            var workspace = new OvertimeWorkspace
+            {
+                Periods = [new() { Id = 1, Status = OvertimePeriodStatus.Collecting }],
+                Deliveries =
+                [
+                    new() { PeriodId = 1, PendingEntryCount = 2, DraftEntryCount = 1, CorrectionEntryCount = 3 },
+                    new() { PeriodId = 1, RejectedEntryCount = 4 },
+                    new() { PeriodId = 1 },
+                    new() { PeriodId = 1, ApprovedEntryCount = 1, RejectedEntryCount = 5 }
+                ]
+            };
+            typeof(OvertimeHrPage).GetField("_workspace", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(page, workspace);
+            var root = renderer.BeginRenderingComponent(page, ParameterView.Empty);
+            await root.QuiescenceTask;
+            var html = WebUtility.HtmlDecode(root.ToHtmlString());
+            Assert.Contains("2 kayıt yönetici onayında · 1 kayıt taslak · 3 kayıt düzeltme bekliyor", html);
+            Assert.Contains("4 kayıt reddedildi", html);
+            Assert.DoesNotContain("0 kayıt", html);
+            Assert.DoesNotContain("5 kayıt reddedildi", html);
+            Assert.DoesNotContain("Onaylı mesai kaydı yok", html);
+            Assert.Contains("Mesai kaydı yok", html);
+            Assert.Single(Regex.Matches(html, "Çizelgeyi Sabitle ve Aç"));
+        });
+    }
+
+    [Fact]
     public async Task HrPeriodTablesAndCollectionCardsRenderWhenDateFilterChanges()
     {
         var services = new ServiceCollection().AddLogging();

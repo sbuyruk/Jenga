@@ -163,7 +163,7 @@
                             </button>
                         }
                     </div>
-                    <OvertimeDeliveryTable Period="period" Deliveries="_workspace.Deliveries" IsBusy="_busy" ReturnToHr="true" OnIssue="Issue" OnReceive="Receive"
+                    <OvertimeDeliveryTable Period="period" Deliveries="_workspace.Deliveries" IsBusy="_busy" ReturnToHr="true" ShowEntryCounts="true" OnIssue="Issue" OnReceive="Receive"
                         OnReopen="d => StartUndo(UndoAction.Correction, period, d)" OnRelease="d => StartUndo(UndoAction.Release, period, d)" />
                 </div>
             </details>
