@@ -343,17 +343,26 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             var deliveryRows = await (from delivery in deliveries
                 join period in ActivePeriods(db) on delivery.PeriodId equals period.Id
                 where period.EndDate >= start.Date && period.StartDate <= end.Date
-                orderby delivery.UnitName
+                from entry in db.OvertimeEntries.Where(e => e.UnitId == delivery.UnitId &&
+                    e.WorkDate >= period.StartDate && e.WorkDate <= period.EndDate).DefaultIfEmpty()
+                group entry by delivery into unit
+                orderby unit.Key.UnitName
                 select new
                 {
-                    Delivery = delivery,
-                    EntryCount = db.OvertimeEntries.Count(e => e.UnitId == delivery.UnitId && e.WorkDate >= period.StartDate && e.WorkDate <= period.EndDate),
-                    ApprovedEntryCount = db.OvertimeEntries.Count(e => e.UnitId == delivery.UnitId && e.WorkDate >= period.StartDate && e.WorkDate <= period.EndDate && e.Status == OvertimeEntryStatus.Approved)
+                    Delivery = unit.Key,
+                    Draft = unit.Count(e => e != null && e.Status == OvertimeEntryStatus.Draft),
+                    Pending = unit.Count(e => e != null && e.Status == OvertimeEntryStatus.Pending),
+                    Correction = unit.Count(e => e != null && e.Status == OvertimeEntryStatus.Correction),
+                    Rejected = unit.Count(e => e != null && e.Status == OvertimeEntryStatus.Rejected),
+                    Approved = unit.Count(e => e != null && e.Status == OvertimeEntryStatus.Approved)
                 }).ToListAsync(cancellationToken);
             foreach (var row in deliveryRows)
             {
-                row.Delivery.EntryCount = row.EntryCount;
-                row.Delivery.ApprovedEntryCount = row.ApprovedEntryCount;
+                row.Delivery.DraftEntryCount = row.Draft;
+                row.Delivery.PendingEntryCount = row.Pending;
+                row.Delivery.CorrectionEntryCount = row.Correction;
+                row.Delivery.RejectedEntryCount = row.Rejected;
+                row.Delivery.ApprovedEntryCount = row.Approved;
             }
             var result = new OvertimeWorkspace
             {

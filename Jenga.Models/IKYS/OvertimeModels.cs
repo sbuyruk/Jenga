@@ -70,7 +70,11 @@ public sealed record CancelledOvertimeCall(int Id, string Name, DateTime Start, 
 [Table("OvertimeDelivery_Table")]
 public sealed class OvertimeDelivery : BaseModel
 {
-    [NotMapped] public int EntryCount { get; set; }
+    [NotMapped] public int EntryCount => DraftEntryCount + PendingEntryCount + CorrectionEntryCount + RejectedEntryCount + ApprovedEntryCount;
+    [NotMapped] public int DraftEntryCount { get; set; }
+    [NotMapped] public int PendingEntryCount { get; set; }
+    [NotMapped] public int CorrectionEntryCount { get; set; }
+    [NotMapped] public int RejectedEntryCount { get; set; }
     [NotMapped] public int ApprovedEntryCount { get; set; }
     public int PeriodId { get; set; }
     public int UnitId { get; set; }

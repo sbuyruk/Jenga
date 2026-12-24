@@ -1135,6 +1135,36 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         => Assert.Single(Success(await Service("hr", true).LoadAsync("hr", Monday, Monday.AddDays(13))).Deliveries);
 
     [Fact]
+    public async Task DeliveryCountsStatusesForTheEntirePeriodWhenFilterCoversOnlyOneDay()
+    {
+        var seed = await Reset();
+        var hr = Service("hr", true);
+        Success(await CreatePeriod(hr, "Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        await using var db = database.CreateDbContext();
+        void AddEntry(int day, OvertimeEntryStatus status) => db.OvertimeEntries.Add(new()
+        {
+            UnitId = seed.Unit, PersonelId = seed.Worker, WorkDate = Monday.AddDays(day), Status = status, Reason = "Test"
+        });
+        AddEntry(0, OvertimeEntryStatus.Draft);
+        AddEntry(1, OvertimeEntryStatus.Pending);
+        AddEntry(2, OvertimeEntryStatus.Pending);
+        AddEntry(3, OvertimeEntryStatus.Correction);
+        AddEntry(6, OvertimeEntryStatus.Rejected);
+        AddEntry(7, OvertimeEntryStatus.Approved);
+        await db.SaveChangesAsync();
+
+        var workspace = Success(await hr.LoadAsync("hr", Monday, Monday));
+        Assert.Single(workspace.Entries);
+        var delivery = Assert.Single(workspace.Deliveries);
+        Assert.Equal(5, delivery.EntryCount);
+        Assert.Equal(1, delivery.DraftEntryCount);
+        Assert.Equal(2, delivery.PendingEntryCount);
+        Assert.Equal(1, delivery.CorrectionEntryCount);
+        Assert.Equal(1, delivery.RejectedEntryCount);
+        Assert.Equal(0, delivery.ApprovedEntryCount);
+    }
+
+    [Fact]
     public async Task EmptyUnitsCannotIssueChartsAndDoNotBlockSignaturePreparation()
     {
         var seed = await Reset();

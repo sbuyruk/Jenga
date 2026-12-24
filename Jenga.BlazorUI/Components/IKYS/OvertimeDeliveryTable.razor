@@ -8,7 +8,7 @@
         <tr><td>@delivery.UnitName @if (!delivery.ManagerId.HasValue) { <span class="text-danger small">Yönetici tanımsız</span> }</td><td>@delivery.Status.Label()</td><td>@delivery.ReceivedAt?.ToString("dd.MM.yyyy HH:mm")</td>
             <td><div class="d-flex flex-wrap gap-1">
                 @if (delivery.Status == OvertimeDeliveryStatus.Requested && delivery.ApprovedEntryCount == 0)
-                { <span class="text-muted small">@(delivery.EntryCount == 0 ? "Mesai kaydı yok" : "Onaylı mesai kaydı yok")</span> }
+                { <span class="text-muted small">@EntrySummary(delivery)</span> }
                 @if (delivery.Status == OvertimeDeliveryStatus.Requested && delivery.ApprovedEntryCount > 0 && Period.Status == OvertimePeriodStatus.Collecting && OnIssue.HasDelegate)
                 { <button class="btn btn-sm btn-outline-primary" disabled="@IsBusy" @onclick="() => OnIssue.InvokeAsync(delivery)">Çizelgeyi Sabitle ve Aç</button> }
                 @if (delivery.Status != OvertimeDeliveryStatus.Requested)
@@ -32,9 +32,23 @@
     [Parameter, EditorRequired] public OvertimePeriod Period { get; set; } = new();
     [Parameter] public List<OvertimeDelivery> Deliveries { get; set; } = [];
     [Parameter] public bool IsBusy { get; set; }
+    [Parameter] public bool ShowEntryCounts { get; set; }
     [Parameter] public bool ReturnToHr { get; set; }
     [Parameter] public EventCallback<OvertimeDelivery> OnIssue { get; set; }
     [Parameter] public EventCallback<OvertimeDelivery> OnReceive { get; set; }
     [Parameter] public EventCallback<OvertimeDelivery> OnReopen { get; set; }
     [Parameter] public EventCallback<OvertimeDelivery> OnRelease { get; set; }
+
+    private string EntrySummary(OvertimeDelivery delivery)
+    {
+        if (delivery.EntryCount == 0) return "Mesai kaydı yok";
+        if (!ShowEntryCounts) return "Onaylı mesai kaydı yok";
+
+        var parts = new List<string>();
+        if (delivery.PendingEntryCount > 0) parts.Add($"{delivery.PendingEntryCount} kayıt yönetici onayında");
+        if (delivery.DraftEntryCount > 0) parts.Add($"{delivery.DraftEntryCount} kayıt taslak");
+        if (delivery.CorrectionEntryCount > 0) parts.Add($"{delivery.CorrectionEntryCount} kayıt düzeltme bekliyor");
+        if (delivery.RejectedEntryCount > 0) parts.Add($"{delivery.RejectedEntryCount} kayıt reddedildi");
+        return string.Join(" · ", parts);
+    }
 }
