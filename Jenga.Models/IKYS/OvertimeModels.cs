@@ -178,6 +178,8 @@ public sealed record OvertimeExternalInstitution(int PersonelId, string FullName
 
 public sealed class OvertimeReport
 {
+    public string? PersonelName { get; set; }
+    public Dictionary<OvertimeEntryStatus, int> EntryStatusCounts { get; set; } = [];
     public HashSet<DateTime> PublicHolidays { get; set; } = [];
     public Dictionary<DateTime, int> PublicHolidayStartMinutes { get; set; } = [];
     public OvertimePeriod Period { get; set; } = new();

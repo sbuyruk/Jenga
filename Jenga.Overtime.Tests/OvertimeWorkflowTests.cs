@@ -1166,6 +1166,44 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
     }
 
     [Fact]
+    public async Task EmptyPersonalReportCountsOnlyTheSelectedPersonsEntriesInThePeriod()
+    {
+        var seed = await Reset();
+        var hr = Service("hr", true);
+        var delegated = Service("other");
+        var worker = Service("worker");
+        Success(await hr.SetDelegationsAsync(await PersonId("other"), [seed.Worker], []));
+        var periodId = Success(await CreatePeriod(hr, "Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        Assert.Empty(Success(await delegated.GetReportAsync(periodId, null, seed.Worker)).EntryStatusCounts);
+
+        await using var db = database.CreateDbContext();
+        void AddEntry(int personId, int day, OvertimeEntryStatus status) => db.OvertimeEntries.Add(new()
+        {
+            UnitId = seed.Unit, PersonelId = personId, WorkDate = Monday.AddDays(day), Status = status, Reason = "Test"
+        });
+        AddEntry(seed.Worker, 0, OvertimeEntryStatus.Pending);
+        AddEntry(seed.Worker, 1, OvertimeEntryStatus.Draft);
+        AddEntry(seed.Worker, 2, OvertimeEntryStatus.Rejected);
+        AddEntry(seed.Worker, 3, OvertimeEntryStatus.Correction);
+        AddEntry(seed.Worker, 6, OvertimeEntryStatus.Pending);
+        AddEntry(seed.Worker, 7, OvertimeEntryStatus.Pending);
+        AddEntry(await PersonId("other"), 0, OvertimeEntryStatus.Pending);
+        await db.SaveChangesAsync();
+
+        var report = Success(await delegated.GetReportAsync(periodId, null, seed.Worker));
+        Assert.Equal("worker Test", report.PersonelName);
+        Assert.Empty(report.Entries);
+        Assert.Empty(report.Results);
+        Assert.Equal(4, report.EntryStatusCounts.Count);
+        Assert.Equal(2, report.EntryStatusCounts[OvertimeEntryStatus.Pending]);
+        Assert.Equal(1, report.EntryStatusCounts[OvertimeEntryStatus.Draft]);
+        Assert.Equal(1, report.EntryStatusCounts[OvertimeEntryStatus.Rejected]);
+        Assert.Equal(1, report.EntryStatusCounts[OvertimeEntryStatus.Correction]);
+        Assert.Equal(report.EntryStatusCounts, Success(await worker.GetReportAsync(periodId, null, null)).EntryStatusCounts);
+        Assert.False((await Service("manager").GetReportAsync(periodId, null, seed.Worker)).IsSuccess);
+    }
+
+    [Fact]
     public async Task EmptyUnitsCannotIssueChartsAndDoNotBlockSignaturePreparation()
     {
         var seed = await Reset();
@@ -1755,6 +1793,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         var periodId = Success(await CreatePeriod(hr, "Yetkili çıktı testi", Monday, Monday.AddDays(6), Monday.AddDays(9)));
         var delegated = Service("other");
         var report = Success(await delegated.GetReportAsync(periodId, null, seed.Worker));
+        Assert.Empty(report.EntryStatusCounts);
         Assert.Equal(seed.Worker, Assert.Single(report.Entries).PersonelId);
         Assert.Equal(entry.Id, Assert.Single(report.Entries).Id);
         var previewCalculation = Assert.Single(report.Results);

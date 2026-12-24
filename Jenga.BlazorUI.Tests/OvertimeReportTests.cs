@@ -228,6 +228,42 @@ public sealed class OvertimeReportTests
         Assert.Matches("<button[^>]*disabled[^>]*>Yazdır</button>", html);
     }
 
+    [Fact]
+    public async Task DelegatedReportShowsStatusCountsInsteadOfAnEmptyUnitSheet()
+    {
+        var report = new OvertimeReport
+        {
+            Period = new() { Name = "Aralık", StartDate = new(2026, 11, 23), EndDate = new(2026, 12, 27) },
+            PersonelName = "Örnek Personel", DelegateName = "Yetkili Test",
+            EntryStatusCounts = { [OvertimeEntryStatus.Pending] = 8, [OvertimeEntryStatus.Correction] = 2 }
+        };
+        var html = await RenderAsync(report, 1);
+        Assert.Contains("Aralık — Fazla Mesai Çizelgesi", html);
+        Assert.Contains("Örnek Personel", html);
+        Assert.Contains("23.11.2026 – 27.12.2026", html);
+        Assert.Contains("Henüz onaylanmış fazla mesai kaydı bulunmamaktadır.", html);
+        Assert.Matches("Yönetici onayında — <strong[^>]*>8 kayıt", html);
+        Assert.Matches("Düzeltme bekliyor — <strong[^>]*>2 kayıt", html);
+        Assert.Contains("Yönetici onayından sonra", html);
+        Assert.DoesNotContain("Taslak", html);
+        Assert.DoesNotContain("Birim Çizelgesi", html);
+        Assert.DoesNotContain("ot-signatures", html);
+        Assert.Matches("<button[^>]*disabled[^>]*>Yazdır</button>", html);
+    }
+
+    [Fact]
+    public async Task PersonalReportDistinguishesNoEntriesFromRejectedEntries()
+    {
+        var report = new OvertimeReport();
+        var html = await RenderAsync(report, 1);
+        Assert.Contains("Bu dönemde fazla mesai kaydı bulunmamaktadır.", html);
+        Assert.DoesNotContain("Birim Çizelgesi", html);
+        report.EntryStatusCounts[OvertimeEntryStatus.Rejected] = 1;
+        html = await RenderAsync(report, 1);
+        Assert.Matches("Reddedildi — <strong[^>]*>1 kayıt", html);
+        Assert.DoesNotContain("Yönetici onayından sonra", html);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -239,6 +275,8 @@ public sealed class OvertimeReportTests
         report.UnitSignatures[1] = new() { ManagerName = "Direktör Test", ManagerDuty = "Direktör", DeputyGeneralManagerName = hasDeputy ? "GMY Test" : null };
         var html = await RenderAsync(report, 1);
         Assert.Contains("Direktör Test", html);
+        Assert.DoesNotMatch("<button[^>]*disabled[^>]*>Yazdır</button>", html);
+        Assert.DoesNotContain("Henüz onaylanmış", html);
         Assert.DoesNotContain("Bağlı GMY tanımlanmamış", html);
         Assert.DoesNotContain("ÖNİZLEME", html);
         if (hasDeputy)
