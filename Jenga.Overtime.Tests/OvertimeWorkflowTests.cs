@@ -825,6 +825,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
             Assert.Contains("""lütfen JENGA'da İKYS İşlemleri menüsünden <a href="https://jenga.tskgv.org.tr/ikys/overtime"><strong>"Fazla Mesai Girişi"</strong></a> ekranını açarak kayıtlarınızı kontrol ediniz.""", message.Body);
             Assert.Contains("<strong>Mesai Ekle</strong> düğmesini kullanınız.", message.Body);
             Assert.Contains("<strong>Yöneticiye Gönder</strong> düğmesiyle onaya sununuz.", message.Body);
+            Assert.Contains("""<p><strong>Son teslim tarihi mesai bitimine kadar "Aylık Fazla Çalışma Çizelgesi"nin dökümünü alarak imzalı şekilde teslim ediniz.</strong></p>""", message.Body);
             Assert.EndsWith("<p>İyi çalışmalar dileriz.<br><strong>Personel Kısmı</strong></p>", message.Body);
             Assert.DoesNotContain("Test Birimi", message.Body);
         });
