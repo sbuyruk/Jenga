@@ -7,6 +7,7 @@ namespace Jenga.DataAccess.Services.Common;
 
 public static class EmailQueue
 {
+    public const string Test = "Admin.Test";
     public const string Collection = "Overtime.Collection";
     public const string Cancellation = "Overtime.Cancellation";
     public const string Entry = "Overtime.Entry";

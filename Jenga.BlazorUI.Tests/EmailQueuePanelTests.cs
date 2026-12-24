@@ -17,6 +17,8 @@ public sealed class EmailQueuePanelTests
     private sealed class QueueStub(bool manage) : IEmailQueueAdminService
     {
         public List<MailRetry> Retried { get; } = [];
+        public List<string> Tests { get; } = [];
+        public TestMailProfile? Profile { get; set; }
         public MailFilter Filter { get; private set; }
         public string? Search { get; private set; }
         public Task<Result<MailList>> ListAsync(MailFilter filter, string? search, int page, CancellationToken ct = default)
@@ -30,7 +32,15 @@ public sealed class EmailQueuePanelTests
             List<MailRow> rows = [Row(1, EmailStatus.Failed, true), Row(2, EmailStatus.Failed), Row(3, EmailStatus.Failed, true)];
             if (filter == MailFilter.All)
                 rows.AddRange([Row(4, EmailStatus.Sent), Row(5, EmailStatus.Pending), Row(6, EmailStatus.Processing)]);
-            return Task.FromResult(Result.Success(new MailList(rows, 2, 1, 3, 0, 1, manage)));
+            return Task.FromResult(Result.Success(new MailList(rows, 2, 1, 3, 0, 1, manage, Profile)));
+        }
+
+        public Task<Result<int>> EnqueueTestAsync(string recipient, CancellationToken ct = default)
+        {
+            if (recipient == "invalid")
+                return Task.FromResult(Result.Failure<int>(Error.Validation("Tek bir geçerli e-posta adresi girin.")));
+            Tests.Add(recipient);
+            return Task.FromResult(Result.Success(42));
         }
 
         public Task<Result> RetryAsync(IReadOnlyCollection<MailRetry> selection, CancellationToken ct = default)
@@ -85,6 +95,10 @@ public sealed class EmailQueuePanelTests
             Assert.Contains("23.12.2026 11:15", Html());
             Assert.Contains("Test &lt;1&gt;", root.ToHtmlString());
             Assert.Contains("tekrar gönderime uygun değil", Html());
+            Assert.DoesNotContain("Test E-postası Gönder", Html());
+            await Call("ShowTest");
+            await Call("ConfirmTestAsync");
+            Assert.Empty(queue.Tests);
             typeof(EmailQueuePanel).GetField("_input", flags)!.SetValue(panel, " user ");
             await Call("SearchAsync");
             Assert.Equal("user", queue.Search);
@@ -112,6 +126,31 @@ public sealed class EmailQueuePanelTests
             await Call("RetryAsync");
             Assert.Equal(new int[] { 1, 3 }, queue.Retried.Select(x => x.Id));
             Assert.Contains("2 e-posta yeniden kuyruğa alındı.", Html());
+            queue.Profile = new("Ayşe Test", "admin@example.org");
+            await Call("LoadAsync", 1);
+            Assert.Contains("Test E-postası Gönder", Html());
+            await Call("ShowTest");
+            Assert.Contains("admin@example.org", Html());
+            Assert.Contains("Sayın Ayşe Test,", Html());
+            Assert.Contains("Onayla ve kuyruğa al", Html());
+            await Call("CloseConfirmation");
+            await Call("ConfirmTestAsync");
+            Assert.Empty(queue.Tests);
+            await Call("ShowTest");
+            await Call("ChangeTestRecipient", new ChangeEventArgs { Value = "invalid" });
+            await Call("ConfirmTestAsync");
+            Assert.Contains("Tek bir geçerli e-posta adresi girin.", Html());
+            Assert.Empty(queue.Tests);
+            await Call("ChangeTestRecipient", new ChangeEventArgs { Value = "other@example.org" });
+            Assert.Contains("Merhaba,", Html());
+            Assert.DoesNotContain("Sayın Ayşe Test,", Html());
+            await Call("ConfirmTestAsync");
+            await Call("ConfirmTestAsync");
+            Assert.Equal("other@example.org", Assert.Single(queue.Tests));
+            Assert.Equal("#42", queue.Search);
+            Assert.Equal(MailFilter.All, queue.Filter);
+            Assert.Contains("Kayıt #42", Html());
+            Assert.DoesNotContain("Onayla ve kuyruğa al", Html());
         });
     }
 }
