@@ -108,6 +108,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
                 <li>Yeni kayıtlarınızı ve taslaklarınızı <strong>Yöneticiye Gönder</strong> düğmesiyle onaya sununuz.</li>
             </ul>
             <p>Son teslim tarihi <strong>{period.DueDate:dd.MM.yyyy}</strong> olarak belirlenmiştir.</p>
+            <p><strong>Son teslim tarihi mesai bitimine kadar "Aylık Fazla Çalışma Çizelgesi"nin dökümünü alarak imzalı şekilde teslim ediniz.</strong></p>
             <p>Bu dönemde fazla mesai yapmadıysanız herhangi bir işlem yapmanız gerekmez.</p>
             {signature}
             """;
