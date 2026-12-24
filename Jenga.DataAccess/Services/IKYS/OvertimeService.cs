@@ -968,11 +968,12 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
                 Require(actor.IsHr || await db.OvertimeDeliveries.AnyAsync(x => x.PeriodId == periodId && x.UnitId == unitId && x.ManagerId == actor.Id, cancellationToken), "Birim çizelgesini görme yetkiniz yok.");
             else if (!actor.IsHr && personelId != actor.Id && !isDelegatedReport)
                 throw new RuleException(Error.Forbidden("Bu personelin çizelgesini görme yetkiniz bulunmuyor."));
-            var entries = db.OvertimeEntries.AsNoTracking().Include(x => x.Intervals)
-                .Where(x => x.WorkDate >= period!.StartDate && x.WorkDate <= period.EndDate && x.Status == OvertimeEntryStatus.Approved);
+            var entries = db.OvertimeEntries.AsNoTracking()
+                .Where(x => x.WorkDate >= period!.StartDate && x.WorkDate <= period.EndDate);
             if (unitId.HasValue) entries = entries.Where(x => x.UnitId == unitId);
             if (personelId.HasValue) entries = entries.Where(x => x.PersonelId == personelId);
-            var list = await entries.OrderBy(x => x.FullName).ThenBy(x => x.WorkDate).ToListAsync(cancellationToken);
+            var list = await entries.Where(x => x.Status == OvertimeEntryStatus.Approved).Include(x => x.Intervals)
+                .OrderBy(x => x.FullName).ThenBy(x => x.WorkDate).ToListAsync(cancellationToken);
             await ResolvePersonnelTypesAsync(db, list, cancellationToken);
             var summary = actor.IsHr && !unitId.HasValue && !personelId.HasValue;
             var delivery = unitId.HasValue ? await db.OvertimeDeliveries.AsNoTracking().SingleOrDefaultAsync(x => x.PeriodId == periodId && x.UnitId == unitId, cancellationToken) : null;
@@ -985,6 +986,15 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
                 Reference = unitId.HasValue ? $"FM-{periodId}/B-{unitId}/R-{delivery?.Revision ?? 0}" : summary ? $"FM-{periodId}/R-{period!.SignatureRevision}" : $"FM-{periodId}/P-{personelId}"
             };
             result.PublicHolidays = result.PublicHolidayStartMinutes.Keys.ToHashSet();
+            if (personelId.HasValue && list.Count == 0)
+            {
+                result.PersonelName = personelId == actor.Id ? actor.FullName
+                    : await db.Personel_Table.AsNoTracking().Where(x => x.Id == personelId)
+                        .Select(x => ((x.Adi ?? "") + " " + (x.Soyadi ?? "")).Trim()).SingleOrDefaultAsync(cancellationToken);
+                result.EntryStatusCounts = await entries.Where(x => x.Status != OvertimeEntryStatus.Approved)
+                    .GroupBy(x => x.Status).Select(g => new { Status = g.Key, Count = g.Count() })
+                    .ToDictionaryAsync(x => x.Status, x => x.Count, cancellationToken);
+            }
             if (!summary)
                 result.UnitSignatures = await ReportSignaturesAsync(db, list.Select(x => x.UnitId).Distinct().ToList(), cancellationToken);
             else
