@@ -17,18 +17,15 @@ public class GorevOnayService : IGorevOnayService
     private const string Source = nameof(GorevOnayService);
     private readonly IDbContextFactory<ApplicationDbContext> _dbFactory;
     private readonly ILogService _logService;
-    private readonly IEmailService _emailService;
     private readonly IServiceAuthorizationContext _authorization;
 
     public GorevOnayService(
         IDbContextFactory<ApplicationDbContext> dbFactory,
         ILogService logService,
-        IEmailService emailService,
         IServiceAuthorizationContext authorization)
     {
         _dbFactory = dbFactory ?? throw new ArgumentNullException(nameof(dbFactory));
         _logService = logService ?? throw new ArgumentNullException(nameof(logService));
-        _emailService = emailService ?? throw new ArgumentNullException(nameof(emailService));
         _authorization = authorization ?? throw new ArgumentNullException(nameof(authorization));
     }
 
@@ -188,9 +185,7 @@ public class GorevOnayService : IGorevOnayService
             db.SetCurrentUser(approvedBy);
             entity.Degistiren = approvedBy;
             entity.DegistirmeTarihi = DateTime.Now;
-            await db.SaveChangesAsync(cancellationToken);
-
-            await SendApprovalEmailAsync(entity, db, "Onay", cancellationToken);
+            await SaveDecisionAsync(entity, db, cancellationToken);
 
             return Result.Success();
         }
@@ -229,9 +224,7 @@ public class GorevOnayService : IGorevOnayService
             entity.OnayRedAciklama = rejectReason;
             entity.Degistiren = rejectedBy;
             entity.DegistirmeTarihi = DateTime.Now;
-            await db.SaveChangesAsync(cancellationToken);
-
-            await SendApprovalEmailAsync(entity, db, "Red", cancellationToken);
+            await SaveDecisionAsync(entity, db, cancellationToken);
 
             return Result.Success();
         }
@@ -802,11 +795,15 @@ public class GorevOnayService : IGorevOnayService
             ? null : Error.Validation("Personel bulunamadı.");
     }
 
-    private async Task SendApprovalEmailAsync(
-        GorevOnay gorevOnay,
-        ApplicationDbContext db,
-        string durum,
-        CancellationToken cancellationToken)
+    private async Task SaveDecisionAsync(GorevOnay entity, ApplicationDbContext db, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        await db.SaveChangesAsync(ct);
+        await QueueDecisionAsync(entity, db, ct);
+        await transaction.CommitAsync(ct);
+    }
+
+    private async Task QueueDecisionAsync(GorevOnay gorevOnay, ApplicationDbContext db, CancellationToken cancellationToken)
     {
         try
         {
@@ -843,19 +840,23 @@ public class GorevOnayService : IGorevOnayService
 
             if (recipients.Count == 0) return;
 
-            var durumStr = durum == "Onay" ? "onaylanmıştır" : "reddedilmiştir";
+            var approved = gorevOnay.AmirOnayi == (int)ApprovalStatus.Approved;
+            var durumStr = approved ? "onaylanmıştır" : "reddedilmiştir";
             var tarihAraligi = $"{gorevOnay.BaslangicTarihi:dd.MM.yyyy} - {gorevOnay.BitisTarihi:dd.MM.yyyy}";
             var adiSoyadi = $"{personel.Adi} {personel.Soyadi}";
 
             var subject = $"{adiSoyadi} için {tarihAraligi} tarihleri arasındaki görev {durumStr}.";
             var body = BuildEmailBody(gorevOnay, adiSoyadi, tarihAraligi, durumStr);
 
-            await _emailService.SendAsync(recipients, subject, body, cancellationToken);
+            if (!EmailQueue.TryEnqueue(db, approved ? "Task.Approved" : "Task.Rejected", recipients, subject, body, gorevOnay.Id))
+                _logService.LogWarning($"Görev {gorevOnay.Id} için geçersiz e-posta adresi atlandı.");
+            await db.SaveChangesAsync(cancellationToken);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             // E-mail failure must not roll back the DB transaction
-            _logService.LogException(ex, $"{Source}.SendApprovalEmailAsync");
+            _logService.LogException(ex, $"{Source}.QueueDecisionAsync");
         }
     }
 

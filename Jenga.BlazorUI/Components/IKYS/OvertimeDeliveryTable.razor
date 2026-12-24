@@ -19,6 +19,8 @@
                     { <button class="btn btn-sm btn-outline-success" disabled="@IsBusy" @onclick="() => OnReceive.InvokeAsync(delivery)">İmzalı Evrak Teslim Alındı</button> }
                     @if (delivery.Status != OvertimeDeliveryStatus.Requested && OnReopen.HasDelegate)
                     { <button class="btn btn-sm btn-outline-warning" disabled="@IsBusy" @onclick="() => OnReopen.InvokeAsync(delivery)">Birimi Yeniden Aç</button> }
+                    @if (delivery.Status != OvertimeDeliveryStatus.Requested && OnRelease.HasDelegate)
+                    { <button class="btn btn-sm btn-outline-danger" disabled="@IsBusy" @onclick="() => OnRelease.InvokeAsync(delivery)">Çizelgeyi Geri Al</button> }
                 }
             </div></td>
         </tr>
@@ -34,4 +36,5 @@
     [Parameter] public EventCallback<OvertimeDelivery> OnIssue { get; set; }
     [Parameter] public EventCallback<OvertimeDelivery> OnReceive { get; set; }
     [Parameter] public EventCallback<OvertimeDelivery> OnReopen { get; set; }
+    [Parameter] public EventCallback<OvertimeDelivery> OnRelease { get; set; }
 }

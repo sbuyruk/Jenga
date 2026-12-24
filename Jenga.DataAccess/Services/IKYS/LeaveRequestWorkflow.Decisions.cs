@@ -2,6 +2,7 @@ using System.Data;
 using System.Globalization;
 using System.Net;
 using Jenga.DataAccess.Data;
+using Jenga.DataAccess.Services.Common;
 using Jenga.Models.Enums;
 using Jenga.Models.IKYS;
 using Jenga.Utility.Results;
@@ -91,8 +92,8 @@ public sealed partial class LeaveRequestWorkflow
         if (!string.IsNullOrWhiteSpace(note)) request.Aciklama = note.Trim();
         db.SetCurrentUser(await authorization.GetUserNameAsync(ct));
         await db.SaveChangesAsync(ct);
+        var failed = request.EPostaGonder == true && !await QueueNotificationsAsync(db, request, person, period, ct);
         await transaction.CommitAsync(ct);
-        var failed = request.EPostaGonder == true && !await NotifyAsync(request, person, period);
         return new LeaveWriteResult(request.Id, failed);
     }, cancellationToken);
 
@@ -201,16 +202,16 @@ public sealed partial class LeaveRequestWorkflow
             ? uri.AbsoluteUri.TrimEnd('/') : null;
     }
 
-    private async Task<bool> NotifyAsync(IzinTalep request, Personel person, IzinDonem? period)
+    private async Task<bool> QueueNotificationsAsync(ApplicationDbContext db, IzinTalep request, Personel person,
+        IzinDonem? period, CancellationToken ct)
     {
         try
         {
-            await using var db = await dbFactory.CreateDbContextAsync();
             var address = await db.IletisimBilgileri_Table.Where(x => x.PersonelId == person.Id)
-                .Select(x => x.InternetEPosta).FirstOrDefaultAsync();
+                .Select(x => x.InternetEPosta).FirstOrDefaultAsync(ct);
             if (string.IsNullOrWhiteSpace(address) && !string.IsNullOrWhiteSpace(person.KullaniciAdi))
                 address = $"{person.KullaniciAdi}@{configuration["LeaveRequests:PersonnelEmailDomain"] ?? "tskgv.local"}";
-            var type = await db.IzinTanim_Table.Where(x => x.Id == request.IzinTipi).Select(x => x.Adi).FirstOrDefaultAsync();
+            var type = await db.IzinTanim_Table.Where(x => x.Id == request.IzinTipi).Select(x => x.Adi).FirstOrDefaultAsync(ct);
             var dates = $"{request.BaslangicTarihi:dd.MM.yyyy} – {request.BitisTarihi:dd.MM.yyyy}";
             var subject = $"{dates} {type ?? "İzin"} talebiniz";
             var futureOffset = IsFuturePeriodOffset(request);
@@ -241,21 +242,25 @@ public sealed partial class LeaveRequestWorkflow
             if (site is not null)
                 body += $" <a href=\"{WebUtility.HtmlEncode(site)}/ikys/leave-requests\">İzin Taleplerim</a>";
 
-            var personNotified = !string.IsNullOrWhiteSpace(address) && await email.TrySendAsync([address], subject, body);
-            if (request.OnayDurumu is not (Status.IslemBekliyor or Status.DilekceBekleniyor)) return personNotified;
-
-            var group = (configuration["LeaveRequests:NotificationGroup"] ?? "izinonaymailgrubu@tskgv.local")
-                .Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-            if (group.Length == 0) return personNotified;
-            var officeBody = $"{WebUtility.HtmlEncode($"{person.Adi} {person.Soyadi}")} tarafından {dates} için izin talebi oluşturuldu.";
-            if (SiteUrl("BaseUrl") is { } officeSite)
-                officeBody += $" <a href=\"{WebUtility.HtmlEncode(officeSite)}/ikys/leave-requests/manage\">İzin Talepleri</a>";
-            var officeNotified = await email.TrySendAsync(group, "Yeni izin talebi", officeBody);
-            return personNotified && officeNotified;
+            var queued = !string.IsNullOrWhiteSpace(address) &&
+                EmailQueue.TryEnqueue(db, $"Leave.{request.OnayDurumu}", [address], subject, body, request.Id);
+            if (request.OnayDurumu is Status.IslemBekliyor or Status.DilekceBekleniyor)
+            {
+                var group = (configuration["LeaveRequests:NotificationGroup"] ?? "izinonaymailgrubu@tskgv.local")
+                    .Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                var officeBody = $"{WebUtility.HtmlEncode($"{person.Adi} {person.Soyadi}")} tarafından {dates} için izin talebi oluşturuldu.";
+                if (site is not null)
+                    officeBody += $" <a href=\"{WebUtility.HtmlEncode(site)}/ikys/leave-requests/manage\">İzin Talepleri</a>";
+                if (group.Length > 0)
+                    queued &= EmailQueue.TryEnqueue(db, "Leave.Office", group, "Yeni izin talebi", officeBody, request.Id);
+            }
+            await db.SaveChangesAsync(ct);
+            return queued;
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
-            log.LogException(ex, "LeaveRequestWorkflow.Notify");
+            log.LogException(ex, nameof(QueueNotificationsAsync));
             return false;
         }
     }

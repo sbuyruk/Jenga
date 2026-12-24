@@ -18,6 +18,73 @@ namespace Jenga.BlazorUI.Tests;
 public sealed class OvertimeReportTests
 {
     [Fact]
+    public async Task HrCollectionPreviewShowsActualCountsAndCancellationGuards()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton<IJSRuntime, TestJs>();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new TestRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var page = new OvertimeHrPage();
+            void Set(string field, object? value) => typeof(OvertimeHrPage)
+                .GetField(field, BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(page, value);
+            var start = new DateTime(2026, 11, 2);
+            var period = new OvertimePeriod { Id = 1, Name = "Test", StartDate = start, EndDate = start.AddDays(6), AcceptedCount = 10, RecipientCount = 12 };
+            var workspace = new OvertimeWorkspace { Periods = [period], Deliveries = [new() { PeriodId = 1, Status = OvertimeDeliveryStatus.Received }] };
+            workspace.CancelledCalls.Add(new(2, "Eski dönem", start, start.AddDays(6), "Hatalı tarih", "ik", start, 10, 9));
+            Set("_workspace", workspace);
+            Set("_busy", false);
+            var root = renderer.BeginRenderingComponent(page, ParameterView.Empty);
+            await root.QuiescenceTask;
+            string Html() => WebUtility.HtmlDecode(root.ToHtmlString());
+            Assert.Matches("<input[^>]*role=\"switch\"[^>]*id=\"ot-collection-email\"[^>]*checked", Html());
+            Assert.Contains("E-Posta Gönder", Html());
+            Assert.DoesNotContain("Çağrıyı Aç ve Gönder", Html());
+            Assert.Matches("<button[^>]*disabled[^>]*>Toplama Çağrısını Geri Çek", Html());
+            Assert.Contains("Çizelgeyi Geri Al", Html());
+            Assert.Contains("Hatalı tarih", Html());
+            Assert.Contains("İptal Edildi", Html());
+            workspace.Deliveries.Clear();
+            var preview = new OvertimeCollectionPreview("Yeni dönem", start, start.AddDays(6), start.AddDays(8), 123, 3, 2, "private-token");
+            Set("_preview", preview);
+            await page.SetParametersAsync(ParameterView.Empty);
+            var html = Html();
+            Assert.DoesNotMatch("<button[^>]*disabled[^>]*>Toplama Çağrısını Geri Çek", html);
+            Assert.Contains("123 kişiye", html);
+            Assert.Contains("3 çalışanın", html);
+            Assert.Contains("2 mükerrer", html);
+            Assert.Contains("Çağrıyı Aç ve Gönder", html);
+            Assert.DoesNotContain("private-token", html);
+            Set("_preview", preview with { RecipientCount = 0 });
+            await page.SetParametersAsync(ParameterView.Empty);
+            Assert.Contains("E-posta Göndermeden Aç", Html());
+            Set("_sendCollectionEmail", false);
+            Set("_preview", preview with { SendEmail = false, RecipientCount = 0, MissingCount = 0, DuplicateCount = 0 });
+            await page.SetParametersAsync(ParameterView.Empty);
+            Assert.DoesNotMatch("<input[^>]*id=\"ot-collection-email\"[^>]*checked", Html());
+            Assert.Contains("Kimseye e-posta gönderilmeyecek.", Html());
+            Assert.DoesNotContain("Geçerli alıcı bulunamadı", Html());
+            Assert.Contains("E-posta Göndermeden Aç", Html());
+            Set("_preview", null);
+            Set("_reopenPeriod", period);
+            Set("_undoAction", Enum.Parse(typeof(OvertimeHrPage).GetNestedType("UndoAction", BindingFlags.NonPublic)!, "CancelCall"));
+            await page.SetParametersAsync(ParameterView.Empty);
+            Assert.Contains("İptal e-postası gönderilmeyecek.", Html());
+            Assert.DoesNotContain("10 adrese iptal e-postası", Html());
+            Set("_sendCollectionEmail", true);
+            await page.SetParametersAsync(ParameterView.Empty);
+            Assert.Contains("10 adrese iptal e-postası", Html());
+            period.QueuedCount = 2;
+            await page.SetParametersAsync(ParameterView.Empty);
+            Assert.Contains("Kuyrukta 2", Html());
+            Assert.Contains("Kuyrukta bekleyen çağrı e-postaları durdurulacak.", Html());
+            Assert.Contains("Mesai kayıtları ve onayları korunacak", Html());
+            Assert.Matches("<button[^>]*disabled[^>]*>\\s*Toplama Çağrısını Geri Çek", Html());
+        });
+    }
+
+    [Fact]
     public async Task HrPeriodTablesAndCollectionCardsRenderWhenDateFilterChanges()
     {
         var services = new ServiceCollection().AddLogging();

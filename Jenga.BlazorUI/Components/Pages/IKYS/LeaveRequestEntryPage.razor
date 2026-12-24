@@ -436,7 +436,7 @@
             var message = futureOffset ? (RequestId.HasValue ? "Mahsup dilekçesi güncellendi." : "Mahsup dilekçesi oluşturuldu.")
                 : RequestId.HasValue ? "İzin talebi güncellendi." : "İzin talebi gönderildi.";
             if (result.Value.NotificationFailed)
-                ToastService.ShowWarning(message + " E-posta bildirimi gönderilemedi.", 6000);
+                ToastService.ShowWarning(message + " Bazı e-postalar kuyruğa alınamadı.", 6000);
             else
                 ToastService.ShowSuccess(message);
         }

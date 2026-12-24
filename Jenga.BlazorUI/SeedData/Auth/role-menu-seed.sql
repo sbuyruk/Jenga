@@ -16,7 +16,7 @@ END;
 INSERT INTO Auth_RoleMenu_Table (RoleId, MenuId, Aciklama)
 SELECT @RoleId, m.Id, N'Sistem Yöneticisi -> ' + m.Title
 FROM Auth_MenuItem_Table m
-WHERE m.Id IN (1, 2, 3, 4, 5, 6, 7, 8)
+WHERE (m.Id IN (1, 2, 3, 4, 5, 6, 7, 8) OR m.Url = N'/admin/email-queue')
   AND NOT EXISTS (
       SELECT 1
       FROM Auth_RoleMenu_Table rm

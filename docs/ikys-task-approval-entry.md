@@ -30,9 +30,9 @@ Kişisel görünüm kendi personeline, `Auth=BIRIM` amirin yönettiği aktif bir
 | `NotificationGroup` | `gorevonaymailgrubu@tskgv.org.tr` | Noktalı virgülle ayrılan ek alıcılar; boş verilerek kapatılabilir |
 | `BaseUrl` | boş | E-posta bağlantıları için Jenga'nın gerçek HTTP/HTTPS kök adresi |
 
-Mevcut `Email:SmtpHost` ve `Email:From` ayarları kullanılır. Yeni kayıtta personele ve amir/grup alıcılarına ayrı bildirim gönderilir. IKYS görünümünde ek bildirim grubu kullanılmaz. Personel bağlantısı kişisel listeye; onay bekleyen görevlerde amir bağlantısı bekleyen işlemlere gider. Güncellemede yeni kayıt bildirimi gönderilmez.
+Görev girişi, onay ve ret bildirimleri [ortak e-posta kuyruğuna](EmailQueue.md) kaydedilir. Her alıcı ayrı e-posta alır. İKYS görünümünde ek bildirim grubu kullanılmaz. Personel bağlantısı kişisel listeye, onay bekleyen görevlerde amir bağlantısı bekleyen işlemlere gider. Güncellemede yeni kayıt bildirimi gönderilmez.
 
-E-posta gönderilemese de kayıt korunur ve uyarı gösterilir. Ekran oluşan kayıt kimliğini saklar; Kaydet'e yeniden basılarak ikinci kayıt oluşturulmaz. Canlı SMTP gönderimi bu geliştirme sırasında denenmemiştir.
+Görev girişinde bildirim kuyruğa alınamazsa kayıt korunur ve uyarı gösterilir. Ekran oluşan kayıt kimliğini saklar. Kaydet'e yeniden basıldığında ikinci bir kayıt oluşturulmaz. SMTP hatalarında PortalApps’in SharePoint görevi gönderimi yeniden dener.
 
 ## Veritabanı ve kontrol
 
@@ -43,4 +43,4 @@ E-posta gönderilemese de kayıt korunur ve uyarı gösterilir. Ekran oluşan ka
 3. Harcırahı kapatıp sıfır tutarı, Kaydet penceresinde iptal/onay akışını ve kişisel listeye dönüşü kontrol edin.
 4. Birim amiriyle alt birim personeli; IKYS/Manage ile tüm çalışan kadrolu personel ve uygun imzacıları kontrol edin.
 5. Çakışan görev, eksik tanım, ödenmiş kayıt ve yetkisiz doğrudan düzenleme adreslerini deneyin.
-6. Test SMTP ortamında bildirimleri ve bağlantıları; SMTP kapalıyken kaydın korunup uyarı gösterilmesini kontrol edin.
+6. Test ortamında kuyruk kayıtlarını ve e-postalardaki bağlantıları kontrol edin. SMTP kapalıyken başarısız denemelerin yeniden planlandığını doğrulayın.

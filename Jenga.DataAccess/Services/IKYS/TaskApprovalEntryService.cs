@@ -16,7 +16,6 @@ public sealed class TaskApprovalEntryService(
     ILogService logService,
     IGorevOnayService gorevOnayService,
     IServiceAuthorizationContext authorization,
-    IEmailService? emailService = null,
     IConfiguration? configuration = null) : ITaskApprovalEntryService
 {
     private static readonly CultureInfo Tr = new("tr-TR");
@@ -218,8 +217,8 @@ public sealed class TaskApprovalEntryService(
             db.SetCurrentUser(await authorization.GetUserNameAsync(cancellationToken));
             if (isNew) db.GorevOnay_Table.Add(entity);
             await db.SaveChangesAsync(cancellationToken);
+            var warning = isNew ? await QueueCreatedAsync(db, entity, organization, cancellationToken) : null;
             await transaction.CommitAsync(cancellationToken);
-            var warning = isNew ? await NotifyCreatedAsync(db, entity, organization, cancellationToken) : null;
             return Result.Success(new TaskApprovalEntrySaveResult { Id = entity.Id, Warning = warning, Calculation = calculation });
         }
         catch (Exception ex)
@@ -229,13 +228,12 @@ public sealed class TaskApprovalEntryService(
         }
     }
 
-    private async Task<string?> NotifyCreatedAsync(ApplicationDbContext db, GorevOnay model, bool organization, CancellationToken cancellationToken)
+    private async Task<string?> QueueCreatedAsync(ApplicationDbContext db, GorevOnay model, bool organization, CancellationToken cancellationToken)
     {
-        const string warning = "Görev kaydedildi ancak bildirim e-postalarının tamamı gönderilemedi.";
+        const string warning = "Görev kaydedildi ancak bir veya daha fazla bildirim e-postası kuyruğa alınamadı.";
         try
         {
             if (!ApprovalEnabled) return null;
-            if (emailService is null) return warning;
             var person = await db.Personel_Table.AsNoTracking().FirstAsync(x => x.Id == model.PersonelId, cancellationToken);
             var ownEmail = await db.IletisimBilgileri_Table.AsNoTracking().Where(x => x.PersonelId == model.PersonelId).Select(x => x.InternetEPosta).FirstOrDefaultAsync(cancellationToken);
             var managerId = await (from job in db.IsBilgileri_Table.AsNoTracking()
@@ -250,8 +248,9 @@ public sealed class TaskApprovalEntryService(
             var subject = $"{person.Adi} {person.Soyadi} için {model.BaslangicTarihi:dd.MM.yyyy} - {model.BitisTarihi:dd.MM.yyyy} görev girişi yapıldı.";
             string Body(string path) => $"<p>{WebUtility.HtmlEncode(subject)}</p><p>{WebUtility.HtmlEncode(model.GorevinSebebi)} — {WebUtility.HtmlEncode(model.GorevinYeri)}</p>" +
                 (string.IsNullOrWhiteSpace(baseUrl) || string.IsNullOrEmpty(path) ? "" : $"<p><a href=\"{WebUtility.HtmlEncode(baseUrl + path + "?SecilenId=" + model.Id)}\">Görev işlemleri</a></p>");
-            var delivered = true;
-            if (!string.IsNullOrWhiteSpace(ownEmail)) delivered &= await emailService.TrySendAsync([ownEmail], subject, Body(personPath), cancellationToken);
+            var queued = true;
+            if (!string.IsNullOrWhiteSpace(ownEmail))
+                queued = EmailQueue.TryEnqueue(db, "Task.Created.Person", [ownEmail], subject, Body(personPath), model.Id);
             var recipients = new List<string>();
             if (!string.IsNullOrWhiteSpace(managerEmail)) recipients.Add(managerEmail);
             if (!organization)
@@ -259,12 +258,15 @@ public sealed class TaskApprovalEntryService(
                 var group = configuration?["TaskApproval:NotificationGroup"] ?? "gorevonaymailgrubu@tskgv.org.tr";
                 recipients.AddRange(group.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
             }
-            if (recipients.Count > 0) delivered &= await emailService.TrySendAsync(recipients.Distinct(StringComparer.OrdinalIgnoreCase), subject, Body(managerPath), cancellationToken);
-            return delivered && (!string.IsNullOrWhiteSpace(ownEmail) || recipients.Count > 0) ? null : warning;
+            if (recipients.Count > 0)
+                queued &= EmailQueue.TryEnqueue(db, "Task.Created.Office", recipients, subject, Body(managerPath), model.Id);
+            await db.SaveChangesAsync(cancellationToken);
+            return queued && (!string.IsNullOrWhiteSpace(ownEmail) || recipients.Count > 0) ? null : warning;
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
-            logService.LogException(ex, "TaskApprovalEntry.NotifyCreatedAsync");
+            logService.LogException(ex, nameof(QueueCreatedAsync));
             return warning;
         }
     }

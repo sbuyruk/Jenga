@@ -1,6 +1,7 @@
 using Jenga.DataAccess.Data;
 using Jenga.DataAccess.Services.Common;
 using Jenga.DataAccess.Services.IKYS;
+using Jenga.Models.Common;
 using Jenga.Models.Enums;
 using Jenga.Models.IKYS;
 using Jenga.Utility.Logging;
@@ -25,7 +26,7 @@ public sealed class OvertimeDatabase : IAsyncLifetime, IDbContextFactory<Applica
             var keep = new HashSet<Type>
             {
                 typeof(Personel), typeof(IletisimBilgileri), typeof(IsBilgileri), typeof(BirimTanim), typeof(UnvanTanim), typeof(GorevTanim), typeof(ResmiTatil),
-                typeof(OvertimeEntry), typeof(OvertimeInterval), typeof(OvertimePeriod), typeof(OvertimeDelivery),
+                typeof(QueuedEmail), typeof(OvertimeEntry), typeof(OvertimeInterval), typeof(OvertimePeriod), typeof(OvertimeDelivery), typeof(EmailDelivery),
                 typeof(OvertimeSchedule), typeof(OvertimePersonResult), typeof(OvertimeEvent), typeof(OvertimeDelegation)
             };
             foreach (var type in modelBuilder.Model.GetEntityTypes().Select(x => x.ClrType).Where(x => !keep.Contains(x)).ToList())
@@ -55,7 +56,6 @@ public sealed class OvertimeDatabase : IAsyncLifetime, IDbContextFactory<Applica
         await db.Database.EnsureCreatedAsync();
         // Legacy SQL Server data permits a null title name despite the model's Required annotation.
         await db.Database.ExecuteSqlRawAsync("""
-            CREATE TABLE OrtakParametre_Table (Anahtar TEXT, Deger TEXT, Sira INTEGER);
             PRAGMA foreign_keys = OFF;
             DROP TABLE UnvanTanim_Table;
             CREATE TABLE UnvanTanim_Table (
@@ -85,25 +85,62 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         public Task<bool> HasPermissionAsync(ModuleName module, Operation operation, CancellationToken cancellationToken = default)
             => Task.FromResult(hr && module == ModuleName.IKYS && operation == Operation.Manage);
     }
-    private sealed class RecordingEmail : ISmtpEmailSender
+    // Test-only fixture for the states written by the external SharePoint job. No SMTP or timer runs in JENGA.
+    private sealed class SharePointStub
     {
-        public List<(string Host, string To, string Subject, string Body)> Messages { get; } = [];
+        public List<(string To, string Subject, string Body)> Messages { get; } = [];
         public bool FailDelivery { get; set; }
-        public Task<bool> TrySendViaAsync(string smtpHost, IEnumerable<string> recipients, string subject, string htmlBody,
-            CancellationToken cancellationToken = default)
-        {
-            Messages.Add((smtpHost, Assert.Single(recipients), subject, htmlBody));
-            return Task.FromResult(!FailDelivery);
-        }
+        public bool FailFirst { get; set; }
+        public Func<Task<bool>>? OnSend { get; set; }
     }
-    private readonly RecordingEmail _email = new();
+
+    private readonly SharePointStub _email = new();
+    private async Task<int> Dispatch(int batchSize = 20)
+    {
+        await using var db = database.CreateDbContext();
+        var processed = 0;
+        while (processed < batchSize)
+        {
+            // Use the same clock as the producer. SQLite strftime truncates fractional seconds.
+            var now = DateTime.UtcNow;
+            var item = await db.EmailQueue.OrderBy(x => x.Id)
+                .FirstOrDefaultAsync(x => x.Status == EmailStatus.Pending && x.AvailableUtc <= now);
+            if (item is null) break;
+            item.Status = EmailStatus.Processing;
+            item.Attempts++;
+            await db.SaveChangesAsync();
+            _email.Messages.Add((item.Recipient, item.Subject, item.HtmlBody));
+            var ok = _email.OnSend != null ? await _email.OnSend() :
+                !_email.FailDelivery && !(_email.FailFirst && _email.Messages.Count == 1);
+            await db.Entry(item).ReloadAsync();
+            item.UpdatedUtc = DateTime.UtcNow;
+            item.Status = ok ? EmailStatus.Sent : item.StopRequested ? EmailStatus.Cancelled
+                : item.Attempts >= QueuedEmail.MaxAttempts ? EmailStatus.Failed : EmailStatus.Pending;
+            if (ok)
+            {
+                item.SentUtc = item.UpdatedUtc;
+                db.EmailDeliveries.Add(new() { OutboxId = item.Id, Recipient = item.Recipient, SentUtc = item.UpdatedUtc });
+            }
+            item.LastError = item.Status is EmailStatus.Failed or EmailStatus.Pending ? "SMTP 550 (5.1.1) · Alıcı posta kutusu bulunamadı." : null;
+            if (item.Status == EmailStatus.Pending) item.AvailableUtc = item.UpdatedUtc.AddMinutes(2);
+            if (item.Status is EmailStatus.Sent or EmailStatus.Cancelled) item.HtmlBody = "";
+            foreach (var child in await db.EmailQueue.Where(x => x.DependsOnOutboxId == item.Id && x.Status == EmailStatus.Waiting).ToListAsync())
+            {
+                child.Status = ok ? EmailStatus.Pending : EmailStatus.Cancelled;
+                if (!ok) child.HtmlBody = "";
+            }
+            await db.SaveChangesAsync();
+            processed++;
+        }
+        return processed;
+    }
     private sealed class RecordingLogWriter : ILogWriter
     {
         public List<(LogLevel Level, string Message)> Entries { get; } = [];
         public void Write(LogLevel level, string message) => Entries.Add((level, message));
     }
     private readonly RecordingLogWriter _log = new();
-    private IOvertimeService Service(string user, bool hr = false) => new OvertimeService(database, new TestAuthorization(user, hr), new LogService([_log]), _email);
+    private IOvertimeService Service(string user, bool hr = false) => new OvertimeService(database, new TestAuthorization(user, hr), new LogService([_log]));
     private static T Success<T>(Result<T> result) { Assert.True(result.IsSuccess, $"{result.Error.Message} {result.Error.Exception}"); return result.Value; }
     private static OvertimeEntryInput Input(DateTime? date = null) => new()
     {
@@ -117,11 +154,10 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
     {
         await using var db = database.CreateDbContext();
         await db.Database.ExecuteSqlRawAsync("""
-            DELETE FROM OvertimeDelegation_Table; DELETE FROM OvertimeEvent_Table; DELETE FROM OvertimeInterval_Table;
+            DELETE FROM PortalToplantiDelivery_Table; DELETE FROM PortalToplantiOutbox_Table; DELETE FROM OvertimeDelegation_Table; DELETE FROM OvertimeEvent_Table; DELETE FROM OvertimeInterval_Table;
             DELETE FROM OvertimeResult_Table; DELETE FROM OvertimeEntry_Table; DELETE FROM OvertimeDelivery_Table;
             DELETE FROM OvertimePeriod_Table; DELETE FROM OvertimeSchedule_Table;
             DELETE FROM ResmiTatil_Table;
-            DELETE FROM OrtakParametre_Table;
             DELETE FROM IletisimBilgileri_Table;
             DELETE FROM IsBilgileri_Table; DELETE FROM GorevTanim_Table; DELETE FROM Personel_Table; DELETE FROM BirimTanim_Table; DELETE FROM UnvanTanim_Table;
             """);
@@ -142,6 +178,589 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
 
     private async Task<OvertimeEntry> Entry(string user = "worker")
         => Assert.Single(Success(await Service(user).LoadAsync("mine", Monday, Monday.AddDays(13))).Entries);
+
+    private static async Task<Result<int>> CreatePeriod(IOvertimeService service, string name, DateTime start, DateTime end, DateTime due)
+    {
+        var preview = await service.PreviewPeriodAsync(name, start, end, due);
+        return preview.IsSuccess ? await service.CreatePeriodAsync(preview.Value) : Result.Failure<int>(preview.Error);
+    }
+
+    [Theory]
+    [InlineData(true, true, 1)]
+    [InlineData(false, true, 0)]
+    [InlineData(true, false, 0)]
+    public async Task WithdrawalStopsPendingAndReconcilesTheInFlightMessage(bool notify, bool smtpAccepts, int expected)
+    {
+        await Reset();
+        var hr = Service("hr", true);
+        var id = Success(await CreatePeriod(hr, "Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        var period = await Period();
+        Assert.Equal(4, period.QueuedCount);
+        Assert.Empty(_email.Messages);
+        // Hold SMTP open until the competing withdrawal transaction has committed.
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _email.OnSend = () => { started.TrySetResult(); return resume.Task; };
+        var first = Dispatch(1);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            Success(await hr.CancelPeriodAsync(id, period.Version, "Düzeltme", notify));
+            var waiting = Assert.Single(Success(await hr.LoadAsync("hr", Monday, Monday.AddDays(6))).CancelledCalls);
+            Assert.Equal(notify, waiting.WaitingForReceipt);
+            Assert.Equal(0, await Dispatch());
+        }
+        finally
+        {
+            _email.OnSend = null;
+            resume.SetResult(smtpAccepts);
+        }
+        Assert.Equal(1, await first);
+        var call = Assert.Single(Success(await hr.LoadAsync("hr", Monday, Monday.AddDays(6))).CancelledCalls);
+        Assert.Equal(expected, call.QueuedCount);
+        Assert.False(call.WaitingForReceipt);
+        Assert.Equal(expected, await Dispatch());
+        Assert.Equal(1 + expected, _email.Messages.Count);
+        if (expected == 1)
+        {
+            Assert.Equal(_email.Messages[0].To, _email.Messages[1].To);
+            Assert.Contains("İptali", _email.Messages[1].Subject);
+        }
+        await using var db = database.CreateDbContext();
+        Assert.Equal(smtpAccepts ? 3 : notify ? 5 : 4, await db.EmailQueue.CountAsync(x => x.Status == EmailStatus.Cancelled));
+        Assert.False(await db.EmailQueue.AnyAsync(x => x.HtmlBody != "" || x.LeaseId != null));
+    }
+
+    [Fact]
+    public async Task SharedFailureIsVisibleAndAdminCanRetryOneOriginalMessage()
+    {
+        await Reset();
+        var hr = Service("hr", true);
+        Success(await CreatePeriod(hr, "Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        await using var db = database.CreateDbContext();
+        await db.EmailQueue.ExecuteUpdateAsync(s => s.SetProperty(x => x.Attempts, 7));
+        _email.FailFirst = true;
+        Assert.Equal(4, await Dispatch());
+        var failed = await db.EmailQueue.SingleAsync(x => x.Status == EmailStatus.Failed);
+        Assert.Equal(8, failed.Attempts);
+        Assert.Contains("SMTP 550 (5.1.1)", failed.LastError);
+        Assert.Contains("posta kutusu bulunamadı", failed.LastError);
+        Assert.Equal(failed.LastError, Assert.Single(Success(await QueueAdmin().ListAsync(MailFilter.Failed, null, 1)).Rows).LastError);
+        Assert.Contains("Fazla Mesai Girişi", failed.HtmlBody);
+        Assert.Equal(1, _email.Messages.Count(x => x.To == failed.Recipient));
+        Assert.Equal(3, await db.EmailQueue.CountAsync(x => x.Status == EmailStatus.Sent));
+        Assert.Equal(1, await db.EmailQueue.CountAsync(x => x.Status == EmailStatus.Failed));
+        Assert.Equal(0, await Dispatch());
+        var retry = new MailRetry(failed.Id, failed.UpdatedUtc);
+        Assert.True((await QueueAdmin().RetryAsync([retry])).IsSuccess);
+        Assert.Null((await db.EmailQueue.AsNoTracking().SingleAsync(x => x.Id == failed.Id)).LastError);
+        Assert.True((await QueueAdmin().RetryAsync([retry])).IsFailure);
+        Assert.Equal(1, (await Period()).QueuedCount);
+        _email.FailDelivery = false;
+        Assert.Equal(1, await Dispatch());
+        Assert.Equal(4, (await Period()).AcceptedCount);
+        Assert.Equal(_email.Messages[0], _email.Messages.Last());
+        await db.Entry(failed).ReloadAsync();
+        Assert.Equal(EmailStatus.Sent, failed.Status);
+        Assert.Null(failed.LastError);
+        Assert.Equal(1, failed.Attempts);
+        Assert.Empty(failed.HtmlBody);
+    }
+
+    private sealed class QueueAuthorization(bool view, bool manage) : IServiceAuthorizationContext
+    {
+        public Task<string?> GetUserNameAsync(CancellationToken ct = default) => Task.FromResult<string?>("queue-admin");
+        public Task<IReadOnlyList<int>> GetAuthorizedRegionIdsAsync(CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<int>>([]);
+        public Task<bool> HasPermissionAsync(ModuleName module, Operation op, CancellationToken ct = default)
+            => Task.FromResult(module == ModuleName.Admin && (op == Operation.View && view || op == Operation.Manage && manage));
+    }
+
+    private EmailQueueAdminService QueueAdmin(bool view = true, bool manage = true)
+    {
+        var log = new LogService([_log]);
+        return new(database, new QueueAuthorization(view, manage), log);
+    }
+
+    [Fact]
+    public async Task QueueAdminEnforcesPermissionsPaginatesAndRejectsStaleOrUnavailableMessages()
+    {
+        await Reset();
+        await using var db = database.CreateDbContext();
+        for (var i = 0; i < 30; i++)
+            EmailQueue.Enqueue(db, "General", $"user{i}@example.org", $"Konu {i}", "Body");
+        await db.SaveChangesAsync();
+        var messages = await db.EmailQueue.OrderBy(x => x.Id).ToListAsync();
+        messages[0].Status = EmailStatus.Sent;
+        messages[1].Status = EmailStatus.Processing;
+        messages[2].Status = EmailStatus.Cancelled;
+        foreach (var row in messages.Skip(3).Take(3))
+        {
+            row.Status = EmailStatus.Failed;
+            row.Attempts = 8;
+        }
+        messages[3].HtmlBody = "";
+        await db.SaveChangesAsync();
+        var admin = QueueAdmin();
+        var viewer = QueueAdmin(manage: false);
+        Assert.True((await QueueAdmin(false, false).ListAsync(MailFilter.All, null, 1)).IsFailure);
+        var waiting = Success(await viewer.ListAsync(MailFilter.Waiting, null, 1));
+        Assert.Equal((25, 1, 3, 1), (waiting.Waiting, waiting.Sent, waiting.Failed, waiting.Cancelled));
+        Assert.False(waiting.CanManage);
+        Assert.Contains(waiting.Rows, x => x.Status == EmailStatus.Processing);
+        Assert.Equal(5, Success(await admin.ListAsync(MailFilter.All, "", 2)).Rows.Count);
+        Assert.Single(Success(await admin.ListAsync(MailFilter.Sent, "user0@", 1)).Rows);
+        var old = Assert.Single(Success(await admin.ListAsync(MailFilter.Failed, "Konu 3", 1)).Rows);
+        Assert.False(old.CanRetry);
+        MailRetry Select(int i) => new(messages[i].Id, messages[i].UpdatedUtc);
+        Assert.True((await viewer.RetryAsync([Select(4)])).IsFailure);
+        foreach (var i in new[] { 0, 1, 2, 3, 6 })
+            Assert.True((await admin.RetryAsync([Select(4), Select(i)])).IsFailure);
+        Assert.True((await admin.RetryAsync([new(messages[4].Id, DateTime.UtcNow.AddDays(-1))])).IsFailure);
+        Assert.True((await admin.RetryAsync([Select(4), Select(5)])).IsSuccess);
+        Assert.Equal(1, Success(await admin.ListAsync(MailFilter.Failed, null, 1)).Failed);
+        Assert.Empty(_email.Messages);
+    }
+
+    [Fact]
+    public async Task RetryingACancellationUpdatesOnlyTheCancellationReceipt()
+    {
+        await Reset();
+        var hr = Service("hr", true);
+        var period = Success(await CreatePeriod(hr, "Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        Assert.Equal(1, await Dispatch(1));
+        Success(await hr.CancelPeriodAsync(period, (await Period()).Version, "Tarih"));
+        await using var db = database.CreateDbContext();
+        await db.EmailQueue.Where(x => x.Status == EmailStatus.Pending).ExecuteUpdateAsync(s => s.SetProperty(x => x.Attempts, 7));
+        _email.FailDelivery = true;
+        Assert.Equal(1, await Dispatch());
+        var failed = Assert.Single(Success(await QueueAdmin().ListAsync(MailFilter.Failed, null, 1)).Rows);
+        Assert.Equal(EmailQueue.Cancellation, failed.Topic);
+        Assert.True((await QueueAdmin().RetryAsync([new(failed.Id, failed.UpdatedUtc)])).IsSuccess);
+        Assert.True(await db.EmailQueue.AnyAsync(x => x.Topic == EmailQueue.Cancellation && x.Status == EmailStatus.Pending));
+        _email.FailDelivery = false;
+        Assert.Equal(1, await Dispatch());
+        Assert.Equal(_email.Messages[1], _email.Messages[2]);
+        Assert.True(await db.EmailQueue.AnyAsync(x => x.Topic == EmailQueue.Cancellation && x.Status == EmailStatus.Sent));
+    }
+
+    [Fact]
+    public async Task WithdrawalDisablesFailedCallRetriesAndClearsRetainedContent()
+    {
+        await Reset();
+        var hr = Service("hr", true);
+        var period = Success(await CreatePeriod(hr, "Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        await using var db = database.CreateDbContext();
+        await db.EmailQueue.ExecuteUpdateAsync(s => s.SetProperty(x => x.Attempts, 7));
+        _email.FailDelivery = true;
+        await Dispatch();
+        var first = Success(await QueueAdmin().ListAsync(MailFilter.Failed, null, 1)).Rows.First();
+        Success(await hr.CancelPeriodAsync(period, (await Period()).Version, "İptal"));
+        Assert.True((await QueueAdmin().RetryAsync([new(first.Id, first.UpdatedUtc)])).IsFailure);
+        Assert.False(await db.EmailQueue.AnyAsync(x => x.HtmlBody != "" || !x.StopRequested));
+        Assert.Equal(0, await Dispatch());
+    }
+
+    [Fact]
+    public async Task StandaloneEmailApiPersistsSeparateCopiesAndNeverCallsSmtpInline()
+    {
+        await Reset();
+        IEmailService service = new QueuedEmailService(database, new LogService([_log]));
+        await service.SendAsync("one@example.org", "First", "First body");
+        Assert.True(await service.TrySendAsync(["two@example.org", "TWO@example.org", "three@example.org"], "Second", "Second body"));
+        Assert.False(await service.TrySendAsync(["other@example.org", "invalid address"], "Invalid", "Invalid body"));
+        await using var db = database.CreateDbContext();
+        Assert.Equal(3, await db.EmailQueue.CountAsync(x => x.Topic == "General" && x.Status == EmailStatus.Pending));
+        Assert.Empty(_email.Messages);
+        Assert.Equal(3, await Dispatch());
+        Assert.Equal(new[] { "one@example.org", "three@example.org", "two@example.org" },
+            _email.Messages.Select(x => x.To).Order());
+    }
+
+    [Fact]
+    public async Task AdminAndCancellationCannotTouchPortalOrMeetingRowsOrResendDeliveredMessages()
+    {
+        await Reset();
+        await using var db = database.CreateDbContext();
+        var other = EmailQueue.Enqueue(db, EmailQueue.Collection, "portal@example.org", "Portal", "secret", 10);
+        other.SourceApp = "PortalApps";
+        var meeting = EmailQueue.Enqueue(db, EmailQueue.Collection, "meeting@example.org", "Meeting", "secret", 10);
+        meeting.MessageKind = "Meeting";
+        var sent = EmailQueue.Enqueue(db, "General", "sent@example.org", "Sent", "secret");
+        foreach (var m in new[] { other, meeting, sent }) m.Status = EmailStatus.Failed;
+        await db.SaveChangesAsync();
+        db.EmailDeliveries.Add(new() { OutboxId = sent.Id, Recipient = sent.Recipient, SentUtc = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+        var admin = QueueAdmin();
+        Assert.False(Assert.Single(Success(await admin.ListAsync(MailFilter.All, "", 1)).Rows).CanRetry);
+        foreach (var row in new[] { other, meeting, sent })
+            Assert.True((await admin.RetryAsync([new(row.Id, row.UpdatedUtc)])).IsFailure);
+        Assert.Equal(0, await EmailQueue.CancelBatchAsync(db, EmailQueue.Collection, 10));
+        Assert.Equal(3, await db.EmailQueue.IgnoreQueryFilters().CountAsync(x => x.Status == EmailStatus.Failed));
+    }
+
+    [Fact]
+    public async Task WithdrawalBeforeFirstDispatchNeverSendsEitherMessage()
+    {
+        await Reset();
+        var hr = Service("hr", true);
+        var id = Success(await CreatePeriod(hr, "Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        Success(await hr.CancelPeriodAsync(id, (await Period()).Version, "Yanlış tarih"));
+        Assert.Equal(0, await Dispatch());
+        await using var db = database.CreateDbContext();
+        Assert.Equal(4, await db.EmailQueue.CountAsync(x => x.Status == EmailStatus.Cancelled && x.Attempts == 0));
+        Assert.Empty(_email.Messages);
+    }
+
+    [Fact]
+    public async Task DuplicateBatchAddressFailsAtomicallyAndOtherTopicsRemainIndependent()
+    {
+        await Reset();
+        await using var db = database.CreateDbContext();
+        EmailQueue.Enqueue(db, "One", "test@example.org", "A", "A", 42);
+        EmailQueue.Enqueue(db, "One", "test@example.org", "B", "B", 42);
+        await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
+        db.ChangeTracker.Clear();
+        Assert.False(await db.EmailQueue.AnyAsync());
+        EmailQueue.Enqueue(db, "One", "test@example.org", "A", "A", 42);
+        EmailQueue.Enqueue(db, "Two", "test@example.org", "B", "B", 42);
+        await db.SaveChangesAsync();
+        Assert.Equal(1, await EmailQueue.CancelBatchAsync(db, "One", 42));
+        Assert.Equal(1, await Dispatch());
+        Assert.Equal("B", Assert.Single(_email.Messages).Subject);
+    }
+
+    [Fact]
+    public async Task CollectionWithoutEmailSkipsRecipientsAndCannotSendCancellationEvenWhenReenabled()
+    {
+        await Reset();
+        var hr = Service("hr", true);
+        var preview = Success(await hr.PreviewPeriodAsync("Sessiz", Monday, Monday.AddDays(6), Monday.AddDays(9), sendEmail: false));
+        Assert.False(preview.SendEmail);
+        Assert.Equal((0, 0, 0), (preview.RecipientCount, preview.MissingCount, preview.DuplicateCount));
+        Assert.True((await hr.CreatePeriodAsync(preview with { SendEmail = true })).IsFailure);
+        var id = Success(await hr.CreatePeriodAsync(preview));
+        Assert.Equal(id, (await Delivery()).PeriodId);
+        Assert.Empty(_email.Messages);
+        await using var db = database.CreateDbContext();
+        Assert.False(await db.EmailQueue.AnyAsync());
+        Success(await hr.CancelPeriodAsync(id, (await Period()).Version, "İptal", sendEmail: true));
+        Assert.Empty(_email.Messages);
+        var cancelled = Assert.Single(Success(await hr.LoadAsync("hr", Monday, Monday.AddDays(6))).CancelledCalls);
+        Assert.Equal(0, cancelled.NotificationCount);
+    }
+
+    [Fact]
+    public async Task DisablingEmailBeforeCancellationPreservesInitialReceiptsAndSkipsCancellationMail()
+    {
+        await Reset();
+        var hr = Service("hr", true);
+        var preview = Success(await hr.PreviewPeriodAsync("Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        Assert.True(preview.SendEmail);
+        var id = Success(await hr.CreatePeriodAsync(preview));
+        Assert.Empty(_email.Messages);
+        await Dispatch();
+        Assert.Equal(4, _email.Messages.Count);
+        _email.Messages.Clear();
+        Success(await hr.CancelPeriodAsync(id, (await Period()).Version, "Tarih hatası", sendEmail: false));
+        Assert.Equal(0, await Dispatch());
+        Assert.Empty(_email.Messages);
+        var cancelled = Assert.Single(Success(await hr.LoadAsync("hr", Monday, Monday.AddDays(6))).CancelledCalls);
+        Assert.Equal((0, 0, "Tarih hatası"), (cancelled.NotificationCount, cancelled.AcceptedCount, cancelled.Reason));
+        await using var db = database.CreateDbContext();
+        Assert.Equal(4, await db.EmailDeliveries.CountAsync());
+    }
+
+    [Fact]
+    public async Task CollectionPreviewIsReadOnlyAndChangesRequireFreshConfirmation()
+    {
+        var seed = await Reset();
+        var hr = Service("hr", true);
+        var worker = Service("worker");
+        var end = Monday.AddDays(6);
+        var other = await PersonId("other");
+        await using var db = database.CreateDbContext();
+        var contact = await db.IletisimBilgileri_Table.SingleAsync(x => x.PersonelId == seed.Worker);
+        contact.InternetEPosta = "invalid";
+        (await db.IletisimBilgileri_Table.SingleAsync(x => x.PersonelId == other)).InternetEPosta = "HR@example.org";
+        await db.SaveChangesAsync();
+
+        Assert.True((await worker.PreviewPeriodAsync("Test", Monday, end, end)).IsFailure);
+        var preview = Success(await hr.PreviewPeriodAsync("Test", Monday, end, end));
+        Assert.Equal((2, 1, 1), (preview.RecipientCount, preview.MissingCount, preview.DuplicateCount));
+        Assert.True((await worker.CreatePeriodAsync(preview)).IsFailure);
+        contact.IntranetEPosta = "new@example.org";
+        await db.SaveChangesAsync();
+        Assert.True((await hr.CreatePeriodAsync(preview)).IsFailure);
+        var updated = Success(await hr.PreviewPeriodAsync("Test", Monday, end, end));
+        Assert.Equal(3, updated.RecipientCount);
+        contact.IntranetEPosta = "replacement@example.org";
+        await db.SaveChangesAsync();
+        Assert.True((await hr.CreatePeriodAsync(updated)).IsFailure);
+        Assert.False(await db.OvertimePeriods.AnyAsync());
+        Assert.Empty(_email.Messages);
+        var confirmed = Success(await hr.PreviewPeriodAsync("Test", Monday, end, end));
+        Success(await hr.CreatePeriodAsync(confirmed));
+        Assert.Empty(_email.Messages);
+        await Dispatch();
+        Assert.Equal(confirmed.RecipientCount, _email.Messages.Count);
+        Assert.Contains(_email.Messages, x => x.To == "replacement@example.org");
+    }
+
+    [Fact]
+    public async Task CancellationNotifiesOnlyOriginalAcceptedRecipientsAndReleasesDates()
+    {
+        var seed = await Reset();
+        var hr = Service("hr", true);
+        var manager = Service("manager");
+        _email.FailFirst = true;
+        var id = Success(await CreatePeriod(hr, "Ekim <1>", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        await Dispatch();
+        var original = _email.Messages.Skip(1).Select(x => x.To).Order().ToArray();
+        var period = await Period();
+        Assert.Equal(3, period.AcceptedCount);
+        Assert.Equal(1, period.QueuedCount);
+        var delivery = await Delivery();
+        _email.Messages.Clear();
+        _email.FailFirst = false;
+        await using var db = database.CreateDbContext();
+        foreach (var contact in await db.IletisimBilgileri_Table.ToListAsync())
+            contact.InternetEPosta = $"new{contact.PersonelId}@example.org";
+        await db.SaveChangesAsync();
+        Assert.True((await manager.CancelPeriodAsync(id, period.Version, "test")).IsFailure);
+        Assert.True((await hr.CancelPeriodAsync(id, [], "test")).IsFailure);
+        Assert.True((await hr.CancelPeriodAsync(id, period.Version, "  ")).IsFailure);
+        Assert.True((await hr.CancelPeriodAsync(id, period.Version, new string('x', 2001))).IsFailure);
+        Assert.Empty(_email.Messages);
+        Success(await hr.CancelPeriodAsync(id, period.Version, "  Tarih hatası  "));
+        Assert.True((await hr.CancelPeriodAsync(id, period.Version, "tekrar")).IsFailure);
+        Assert.Empty(_email.Messages);
+        await Dispatch();
+        Assert.Equal(original, _email.Messages.Select(x => x.To).Order());
+        Assert.All(_email.Messages, x =>
+        {
+            Assert.Contains("İptali", x.Subject);
+            Assert.StartsWith($"<p>Sayın {x.To.Split('@')[0]} Test,</p>", x.Body);
+            Assert.EndsWith("<p>İyi çalışmalar dileriz.<br><strong>Personel Kısmı</strong></p>", x.Body);
+            Assert.Contains("Ekim &lt;1&gt;", x.Body);
+            Assert.DoesNotContain("Tarih hatası", x.Body);
+        });
+        Assert.Equal(3, await db.EmailQueue.CountAsync(x => x.Topic == EmailQueue.Cancellation && x.Status == EmailStatus.Sent));
+        var history = Success(await hr.LoadAsync("hr", Monday, Monday.AddDays(6)));
+        var cancelled = Assert.Single(history.CancelledCalls);
+        Assert.Equal((3, 3), (cancelled.NotificationCount, cancelled.AcceptedCount));
+        Assert.Equal((id, "Tarih hatası", "hr"), (cancelled.Id, cancelled.Reason, cancelled.CancelledBy));
+        Assert.NotNull(cancelled.CancelledAt);
+        Assert.Empty(history.Periods);
+        Assert.Empty(history.Deliveries);
+        var team = Success(await manager.LoadAsync("team", Monday, Monday.AddDays(6)));
+        Assert.Empty(team.Periods);
+        Assert.Empty(team.CancelledCalls);
+        Assert.Empty(team.Deliveries);
+        Assert.True((await hr.GetReportAsync(id, null, null)).IsFailure);
+        Assert.True((await manager.GetReportAsync(id, seed.Unit, null)).IsFailure);
+        Assert.True((await manager.IssueUnitAsync(delivery.Id, delivery.Version)).IsFailure);
+        var next = Success(await CreatePeriod(hr, "Yeni", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        Assert.NotEqual(id, next);
+        Success(await Service("worker").SaveEntryAsync(Input()));
+        Assert.Equal(next, (await Period()).Id);
+    }
+
+    [Fact]
+    public async Task CancellationKeepsTheOriginalGreetingForPersonalAndSharedAddresses()
+    {
+        var seed = await Reset();
+        var hr = Service("hr", true);
+        await using var db = database.CreateDbContext();
+        var employee = await db.Personel_Table.SingleAsync(x => x.Id == seed.Worker);
+        employee.Adi = "Ayşe Nur";
+        employee.Soyadi = "Çelik <Test>";
+        var shared = await db.IletisimBilgileri_Table.SingleAsync(x => x.InternetEPosta == "other@example.org");
+        shared.InternetEPosta = "hr@example.org";
+        await db.SaveChangesAsync();
+        var id = Success(await CreatePeriod(hr, "Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        await Dispatch();
+        _email.Messages.Clear();
+        employee.Soyadi = "Yeni";
+        shared.InternetEPosta = "other@example.org";
+        await db.SaveChangesAsync();
+
+        Success(await hr.CancelPeriodAsync(id, (await Period()).Version, "Tarih hatası"));
+        await Dispatch();
+        Assert.Equal(3, _email.Messages.Count);
+        var personal = Assert.Single(_email.Messages, x => x.To == "worker@example.org");
+        Assert.StartsWith("<p>Sayın Ayşe Nur Çelik <Test>,</p>", System.Net.WebUtility.HtmlDecode(personal.Body));
+        Assert.DoesNotContain("<Test>", personal.Body);
+        var common = Assert.Single(_email.Messages, x => x.To == "hr@example.org");
+        Assert.StartsWith("<p>Sayın Çalışma Arkadaşımız,</p>", common.Body);
+        Assert.Contains("<strong>Personel Kısmı</strong>", common.Body);
+    }
+
+    [Fact]
+    public async Task CancellationReleasesReceivedChartOnlyAfterSignatureRecallAndPreservesApprovals()
+    {
+        await Reset();
+        var hr = Service("hr", true);
+        var manager = Service("manager");
+        Success(await Service("worker").SaveEntryAsync(Input()));
+        var entry = await Entry();
+        Success(await manager.ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, "Uygun"));
+        var id = Success(await CreatePeriod(hr, "Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        var period = await Period();
+        var delivery = await Delivery();
+        Success(await manager.IssueUnitAsync(delivery.Id, delivery.Version));
+        Assert.True((await hr.CancelPeriodAsync(id, period.Version, "Hata")).IsFailure);
+        delivery = await Delivery();
+        Success(await hr.ReceiveUnitAsync(delivery.Id, delivery.Version));
+        Assert.True((await hr.CancelPeriodAsync(id, period.Version, "Hata")).IsFailure);
+        Success(await hr.PrepareSignatureAsync(id, period.Version));
+        period = await Period();
+        delivery = await Delivery();
+        Assert.True((await hr.CancelPeriodAsync(id, period.Version, "Hata")).IsFailure);
+        Assert.True((await hr.ReleaseUnitAsync(delivery.Id, delivery.Version, "Hata")).IsFailure);
+        Success(await hr.ReopenPeriodAsync(id, period.Version, "Hata"));
+        Assert.True((await manager.ReleaseUnitAsync(delivery.Id, delivery.Version, "Hata")).IsFailure);
+        Assert.True((await hr.ReleaseUnitAsync(delivery.Id, delivery.Version, " ")).IsFailure);
+        Success(await hr.ReleaseUnitAsync(delivery.Id, delivery.Version, "Çağrı iptali"));
+        delivery = await Delivery();
+        Assert.Null(delivery.ReceivedAt);
+        Assert.Null(delivery.IssuedAt);
+        Assert.Equal(OvertimeDeliveryStatus.Requested, delivery.Status);
+        Success(await hr.CancelPeriodAsync(id, (await Period()).Version, "Hata"));
+        var kept = await Entry();
+        Assert.Equal(entry.Id, kept.Id);
+        Assert.Equal(OvertimeEntryStatus.Approved, kept.Status);
+        Assert.Null(kept.PeriodId);
+        Assert.Equal("Uygun", kept.ReviewReason);
+    }
+
+    [Fact]
+    public async Task WithdrawalRequiresMatchingSharedDeliveryEvenIfStatusIsSent()
+    {
+        await Reset();
+        var hr = Service("hr", true);
+        var id = Success(await CreatePeriod(hr, "Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        await using var db = database.CreateDbContext();
+        await db.EmailQueue.ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, EmailStatus.Sent));
+        var first = await db.EmailQueue.FirstAsync();
+        db.EmailDeliveries.Add(new() { OutboxId = first.Id, Recipient = "wrong@example.org", SentUtc = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+        Success(await hr.CancelPeriodAsync(id, (await Period()).Version, "Tarih"));
+        Assert.False(await db.EmailQueue.AnyAsync(x => x.Topic == EmailQueue.Cancellation));
+    }
+
+    [Fact]
+    public async Task LegacyPeriodWithoutRecordedRecipientsCancelsWithoutSendingMail()
+    {
+        await Reset();
+        await using var db = database.CreateDbContext();
+        var period = new OvertimePeriod { Name = "Önceki", StartDate = Monday, EndDate = Monday.AddDays(6), DueDate = Monday.AddDays(7) };
+        db.OvertimePeriods.Add(period);
+        await db.SaveChangesAsync();
+        Success(await Service("hr", true).CancelPeriodAsync(period.Id, period.Version, "İptal"));
+        Assert.Empty(_email.Messages);
+        Assert.Equal(OvertimePeriodStatus.Cancelled, (await db.OvertimePeriods.AsNoTracking().SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task CollectionCallReachesAllWorkingStaffWithOrWithoutOvertimeOrUnit()
+    {
+        var seed = await Reset();
+        var other = await PersonId("other");
+        var input = Input();
+        input.NotifyByEmail = false;
+        Success(await Service("worker").SaveEntryAsync(input));
+        await using var db = database.CreateDbContext();
+        (await db.IsBilgileri_Table.SingleAsync(x => x.PersonelId == other)).BirimId = null;
+        var employee = await db.Personel_Table.SingleAsync(x => x.Id == other);
+        employee.Adi = "  Ayşe Nur ";
+        employee.Soyadi = " Çelik <Test> ";
+        var contact = await db.IletisimBilgileri_Table.SingleAsync(x => x.PersonelId == other);
+        contact.InternetEPosta = " ";
+        contact.IntranetEPosta = " other@intranet.test ";
+        await db.SaveChangesAsync();
+
+        var hr = Service("hr", true);
+        var id = Success(await CreatePeriod(hr, "Ekim <1>", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        Assert.False((await CreatePeriod(hr, "Tekrar", Monday, Monday.AddDays(6), Monday.AddDays(9))).IsSuccess);
+        Assert.Empty(_email.Messages);
+        await Dispatch();
+        Assert.Equal(new[] { "hr@example.org", "manager@example.org", "other@intranet.test", "worker@example.org" },
+            _email.Messages.Select(x => x.To).Order(StringComparer.Ordinal));
+        Assert.All(_email.Messages, message =>
+        {
+            Assert.Equal("Fazla mesai kayıtları için hatırlatma (26.10.2026 – 01.11.2026)", message.Subject);
+            Assert.Contains("Ekim &lt;1&gt;", message.Body);
+            Assert.Contains("26.10.2026 – 01.11.2026", message.Body);
+            Assert.Contains("04.11.2026", message.Body);
+            var name = message.To == "other@intranet.test" ? "Ayşe Nur Çelik <Test>" : $"{message.To.Split('@')[0]} Test";
+            Assert.StartsWith($"<p>Sayın {name},</p>", System.Net.WebUtility.HtmlDecode(message.Body));
+            Assert.DoesNotContain("<Test>", message.Body);
+            Assert.Contains("""lütfen JENGA'da İKYS İşlemleri menüsünden <a href="https://jenga.tskgv.org.tr/ikys/overtime"><strong>"Fazla Mesai Girişi"</strong></a> ekranını açarak kayıtlarınızı kontrol ediniz.""", message.Body);
+            Assert.Contains("<strong>Mesai Ekle</strong> düğmesini kullanınız.", message.Body);
+            Assert.Contains("<strong>Yöneticiye Gönder</strong> düğmesiyle onaya sununuz.", message.Body);
+            Assert.EndsWith("<p>İyi çalışmalar dileriz.<br><strong>Personel Kısmı</strong></p>", message.Body);
+            Assert.DoesNotContain("Test Birimi", message.Body);
+        });
+        Assert.Equal(4, await db.EmailDeliveries.CountAsync());
+    }
+
+    [Fact]
+    public async Task CollectionCallExcludesDepartedStaffSkipsMissingAddressesAndDeduplicatesRecipients()
+    {
+        var seed = await Reset();
+        var other = await PersonId("other");
+        var manager = await PersonId("manager");
+        await using var db = database.CreateDbContext();
+        (await db.IsBilgileri_Table.SingleAsync(x => x.PersonelId == manager)).CalismaDurumu = CalismaDurumu.Ayrildi;
+        db.IletisimBilgileri_Table.Remove(await db.IletisimBilgileri_Table.SingleAsync(x => x.PersonelId == other));
+        (await db.IletisimBilgileri_Table.SingleAsync(x => x.PersonelId == seed.Worker)).InternetEPosta = " HR@example.org ";
+        await db.SaveChangesAsync();
+        _email.FailDelivery = true;
+
+        var id = Success(await CreatePeriod(Service("hr", true), "Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        Assert.Equal(id, (await Period()).Id);
+        await Dispatch();
+        Assert.Equal("hr@example.org", Assert.Single(_email.Messages).To, ignoreCase: true);
+        Assert.StartsWith("<p>Sayın Çalışma Arkadaşımız,</p>", _email.Messages[0].Body);
+        Assert.Contains(_log.Entries, x => x.Level == LogLevel.Warning && x.Message.Contains("e-posta adresi bulunamadı") && x.Message.Contains($"personel {other}"));
+        Assert.True(await db.EmailQueue.AnyAsync(x => x.Status == EmailStatus.Pending && x.LastError != null));
+    }
+
+    [Fact]
+    public async Task CollectionCallContinuesAfterAnEmailException()
+    {
+        await Reset();
+        _email.FailFirst = true;
+        var id = Success(await CreatePeriod(Service("hr", true), "Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        Assert.Equal(id, (await Period()).Id);
+        await Dispatch();
+        Assert.Equal(4, _email.Messages.Count);
+        Assert.Equal(3, (await Period()).AcceptedCount);
+        Assert.Equal(1, (await Period()).QueuedCount);
+    }
+
+    [Fact]
+    public async Task RolledBackCollectionCallDoesNotSendEmail()
+    {
+        await Reset();
+        await using var db = database.CreateDbContext();
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TEMP TRIGGER FailDeliveryInsert BEFORE INSERT ON OvertimeDelivery_Table
+            BEGIN SELECT RAISE(ABORT, 'Delivery failed'); END;
+            """);
+        try
+        {
+            Assert.False((await CreatePeriod(Service("hr", true), "Test", Monday, Monday.AddDays(6), Monday.AddDays(9))).IsSuccess);
+            Assert.False(await db.OvertimePeriods.AnyAsync());
+            Assert.False(await db.EmailQueue.AnyAsync());
+            Assert.Empty(_email.Messages);
+        }
+        finally
+        {
+            await db.Database.ExecuteSqlRawAsync("DROP TRIGGER FailDeliveryInsert");
+        }
+    }
 
     [Fact]
     public async Task NextPeriodStartsAfterTheLatestFinalizedPeriodEnd()
@@ -165,40 +784,25 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Assert.Equal(Monday.AddDays(7), Success(await hr.GetNextPeriodStartAsync()));
     }
 
-    [Theory]
-    [InlineData(" relay.example.org ", "relay.example.org")]
-    [InlineData("", "10.150.8.15")]
-    [InlineData("  ", "10.150.8.15")]
-    [InlineData(null, "10.150.8.15")]
-    public async Task NotificationsUseTheCurrentSharedSmtpParameter(string? value, string expectedHost)
-    {
-        await Reset();
-        await using var db = database.CreateDbContext();
-        await db.Database.ExecuteSqlRawAsync("INSERT INTO OrtakParametre_Table VALUES ('Diğer', 'other.example.org', 0)");
-        Success(await Service("worker").SaveEntryAsync(Input()));
-        Assert.Equal("10.150.8.15", Assert.Single(_email.Messages).Host);
-
-        await db.Database.ExecuteSqlRawAsync("INSERT INTO OrtakParametre_Table VALUES ('SMTP Adresi', 'later.example.org', 2)");
-        await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO OrtakParametre_Table VALUES ('SMTP Adresi', {value}, 1)");
-        var entry = await Entry();
-        Success(await Service("manager").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
-        Assert.Equal(2, _email.Messages.Count);
-        Assert.Equal(expectedHost, _email.Messages[1].Host);
-    }
-
     [Fact]
-    public async Task AcceptedNotificationsLogEntryAndRecipientForSubmissionAndReview()
+    public async Task SubmissionAndDecisionWriteOneSharedRowPerEventAndWaitForExternalDelivery()
     {
         await Reset();
         var id = Success(await Service("worker").SaveEntryAsync(Input()));
         var entry = await Entry();
         Success(await Service("manager").ReviewAsync(id, entry.Version, OvertimeEntryStatus.Approved, ""));
-
-        var accepted = _log.Entries.Where(x => x.Level == LogLevel.Information &&
-            x.Message.Contains("SMTP sunucusu tarafından kabul edildi")).ToList();
-        Assert.Collection(accepted,
-            x => Assert.Contains($"Kayıt {id}, alıcı manager@example.org", x.Message),
-            x => Assert.Contains($"Kayıt {id}, alıcı worker@example.org", x.Message));
+        await using var db = database.CreateDbContext();
+        var rows = await db.EmailQueue.OrderBy(x => x.Id).ToListAsync();
+        Assert.Equal(new[] { "manager@example.org", "worker@example.org" }, rows.Select(x => x.Recipient));
+        Assert.Equal(new[] { "worker", "manager" }, rows.Select(x => x.UserLogin));
+        Assert.All(rows, row =>
+        {
+            Assert.Equal(("JENGA", "HtmlEmail", "Overtime.Entry"), (row.SourceApp, row.MessageKind, row.Topic));
+            Assert.Equal(EmailStatus.Pending, row.Status);
+            Assert.NotEqual(Guid.Empty, row.OperationId);
+        });
+        Assert.NotEqual(rows[0].OperationId, rows[1].OperationId);
+        Assert.False(await db.EmailDeliveries.AnyAsync());
     }
 
     [Theory]
@@ -226,6 +830,8 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Success(await submitter.SaveEntryAsync(input));
         Success(await manager.ReviewAsync(input.Id, (await Entry()).Version, finalDecision, "Son karar"));
 
+        Assert.Empty(_email.Messages);
+        Assert.Equal(4, await Dispatch());
         Assert.Equal(new[] { "manager@example.org", "worker@example.org", "manager@example.org", "worker@example.org" },
             _email.Messages.Select(x => x.To));
         Assert.Contains("worker Test", _email.Messages[0].Body);
@@ -256,6 +862,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Success(await Service("manager").ReviewAsync(pending.Id, pending.Version, decision, "Yönetici kararı"));
         var reviewed = await Entry();
         Assert.Equal(decision, reviewed.Status);
+        Assert.Equal(0, await Dispatch());
         Assert.Empty(_email.Messages);
 
         if (decision == OvertimeEntryStatus.Correction)
@@ -263,6 +870,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
             input.NotifyByEmail = true;
             input.Version = reviewed.Version;
             Success(await worker.SaveEntryAsync(input));
+            Assert.Equal(1, await Dispatch());
             Assert.Equal("manager@example.org", Assert.Single(_email.Messages).To);
         }
     }
@@ -283,6 +891,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         var entries = await db.OvertimeEntries.ToListAsync();
         Assert.Equal(4, entries.Count);
         Assert.All(entries, entry => Assert.False(entry.NotifyByEmail));
+        Assert.False(await db.EmailQueue.AnyAsync());
         Assert.Empty(_email.Messages);
     }
 
@@ -308,9 +917,11 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Assert.False((await Service("other").DeleteDraftAsync(id, entry.Version)).IsSuccess);
         Assert.False((await Service("manager").DeleteDraftAsync(id, entry.Version)).IsSuccess);
 
+        await Dispatch();
         var messageCount = _email.Messages.Count;
         Success(await worker.DeleteDraftAsync(id, entry.Version));
         Assert.False((await worker.DeleteDraftAsync(id, entry.Version)).IsSuccess);
+        Assert.Equal(0, await Dispatch());
         Assert.Equal(messageCount, _email.Messages.Count);
         await using var db = database.CreateDbContext();
         Assert.False(await db.OvertimeEntries.AnyAsync(x => x.Id == id));
@@ -347,6 +958,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         var entry = await Entry();
         _email.FailDelivery = true;
         Success(await Service("manager").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
+        Assert.Equal(1, await Dispatch());
         Assert.Equal("worker@example.org", Assert.Single(_email.Messages).To);
         Assert.Equal(OvertimeEntryStatus.Approved, (await Entry()).Status);
         Assert.DoesNotContain(_log.Entries, x => x.Message.Contains("SMTP sunucusu tarafından kabul edildi"));
@@ -380,7 +992,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Success(await Service("worker").SaveEntryAsync(Input()));
         var entry = await Entry();
         Success(await Service("manager").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
-        var periodId = Success(await Service("hr", true).CreatePeriodAsync("İmza testi", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        var periodId = Success(await CreatePeriod(Service("hr", true), "İmza testi", Monday, Monday.AddDays(6), Monday.AddDays(9)));
         var report = Success(await Service("manager").GetReportAsync(periodId, seed.Unit, null));
         var signatures = report.UnitSignatures[seed.Unit];
         Assert.Equal("manager Test", signatures.ManagerName);
@@ -412,7 +1024,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
             await db.SaveChangesAsync();
         }
         var hr = Service("hr", true);
-        var periodId = Success(await hr.CreatePeriodAsync("Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        var periodId = Success(await CreatePeriod(hr, "Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
         var workspace = Success(await hr.LoadAsync("hr", Monday, Monday.AddDays(6)));
         var empty = Assert.Single(workspace.Deliveries, x => x.UnitId == emptyUnitId);
         Assert.Equal(0, empty.EntryCount);
@@ -458,7 +1070,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         var manager = Service("manager");
         foreach (var entry in Success(await manager.LoadAsync("team", Monday, Monday.AddDays(6))).Entries)
             Success(await manager.ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
-        var periodId = Success(await hr.CreatePeriodAsync("Karma personel", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        var periodId = Success(await CreatePeriod(hr, "Karma personel", Monday, Monday.AddDays(6), Monday.AddDays(9)));
         var preview = Success(await hr.GetReportAsync(periodId, null, null));
         Assert.Equal(PersonelTipi.Kadrolu, Assert.Single(preview.Results, x => x.PersonelId == seed.Worker).PersonnelType);
         Assert.Equal(PersonelTipi.KadroHarici, Assert.Single(preview.Results, x => x.PersonelId == externalId).PersonnelType);
@@ -570,11 +1182,60 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         var result = await Service("other").SaveEntriesAsync(input);
         Assert.False(result.IsSuccess);
         Assert.Contains("hr Test", result.Error.Message);
+        Assert.Equal(1, await Dispatch());
         Assert.Single(_email.Messages);
         await using var db = database.CreateDbContext();
         Assert.Equal(hrId, Assert.Single(await db.OvertimeEntries.ToListAsync()).PersonelId);
         Assert.Single(await db.OvertimeIntervals.ToListAsync());
         Assert.Equal(1, await db.OvertimeEvents.CountAsync(x => x.EntryId != null));
+    }
+
+    [Fact]
+    public async Task SharedActivityNamesTheInactiveUnitAndRollsBackUntilReassignment()
+    {
+        var seed = await Reset();
+        var hrId = await PersonId("hr");
+        var targets = new List<int> { hrId, seed.Worker };
+        Success(await Service("hr", true).SetDelegationsAsync(await PersonId("other"), targets, []));
+        await using var db = database.CreateDbContext();
+        var info = await db.IsBilgileri_Table.SingleAsync(x => x.PersonelId == seed.Worker);
+        info.BirimTanim = new BirimTanim
+        {
+            Adi = "Eski Birim", KisaAdi = "ESKI", Aktif = false, ParentId = 0,
+            AmirId = await PersonId("manager"), Sira = 2, BolgeId = 1
+        };
+        await db.SaveChangesAsync();
+
+        var input = Input();
+        input.PersonelIds = targets;
+        var service = Service("other");
+        var result = await service.SaveEntriesAsync(input);
+        Assert.False(result.IsSuccess);
+        Assert.StartsWith("worker Test: “Eski Birim” birimi aktif değil.", result.Error.Message);
+        Assert.Empty(await db.OvertimeEntries.ToListAsync());
+        Assert.Empty(_email.Messages);
+
+        info.BirimId = seed.Unit;
+        await db.SaveChangesAsync();
+        Assert.Equal(2, Success(await service.SaveEntriesAsync(input)).Count);
+        Assert.All(await db.OvertimeEntries.ToListAsync(), entry => Assert.Equal(seed.Unit, entry.UnitId));
+    }
+
+    [Theory]
+    [InlineData(true, "birim bilgisi eksik")]
+    [InlineData(false, "unvanı tanımlanmamış")]
+    public async Task MissingAssignmentIdentifiesTheAffectedField(bool missingUnit, string expected)
+    {
+        var seed = await Reset();
+        await using var db = database.CreateDbContext();
+        var info = await db.IsBilgileri_Table.SingleAsync(x => x.PersonelId == seed.Worker);
+        if (missingUnit) info.BirimId = null;
+        else info.UnvanId = null;
+        await db.SaveChangesAsync();
+
+        var result = await Service("worker").SaveEntryAsync(Input());
+        Assert.False(result.IsSuccess);
+        Assert.Contains(expected, result.Error.Message);
     }
 
     [Fact]
@@ -606,7 +1267,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         var entry = await Entry();
         Success(await Service("manager").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
         var hr = Service("hr", true);
-        var periodId = Success(await hr.CreatePeriodAsync("Eksik tip", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        var periodId = Success(await CreatePeriod(hr, "Eksik tip", Monday, Monday.AddDays(6), Monday.AddDays(9)));
         Assert.Null(Assert.Single(Success(await hr.GetReportAsync(periodId, null, null)).Results).PersonnelType);
         var delivery = await Delivery();
         Success(await hr.IssueUnitAsync(delivery.Id, delivery.Version));
@@ -632,7 +1293,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
             await db.SaveChangesAsync();
         }
         var hr = Service("hr", true);
-        var periodId = Success(await hr.CreatePeriodAsync("İmza testi", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        var periodId = Success(await CreatePeriod(hr, "İmza testi", Monday, Monday.AddDays(6), Monday.AddDays(9)));
         var report = Success(await hr.GetReportAsync(periodId, null, null));
         Assert.True(report.CanSeeSummary);
         Assert.Equal("other Test", report.PersonnelDirectorName);
@@ -647,7 +1308,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Success(await worker.SaveEntryAsync(Input()));
         var entry = await Entry();
         Success(await manager.ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
-        var id = Success(await hr.CreatePeriodAsync("Ekim son haftası", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        var id = Success(await CreatePeriod(hr, "Ekim son haftası", Monday, Monday.AddDays(6), Monday.AddDays(9)));
         var delivery = await Delivery();
         Success(await manager.IssueUnitAsync(delivery.Id, delivery.Version));
         var frozen = Success(await manager.GetReportAsync(id, seed.Unit, null));
@@ -671,6 +1332,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Assert.Equal(report.Reference, Success(await hr.GetReportAsync(id, null, null)).Reference);
         Assert.Equal(bytes, Success(await hr.GetSignedDocumentAsync(id)).Data);
         Assert.False((await hr.ReopenPeriodAsync(id, finalized.Version, "Değişiklik")).IsSuccess);
+        Assert.True((await hr.CancelPeriodAsync(id, finalized.Version, "Hata")).IsFailure);
         Assert.False((await worker.GetSignedDocumentAsync(id)).IsSuccess);
 
         var corrected = "%PDF-1.7 corrected"u8.ToArray();
@@ -698,7 +1360,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
     {
         await Reset();
         var hr = Service("hr", true);
-        var id = Success(await hr.CreatePeriodAsync("Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        var id = Success(await CreatePeriod(hr, "Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
         var bytes = "%PDF-1.7 signed"u8.ToArray();
         Assert.False((await hr.SaveArchivedDocumentAsync(id, (await Period()).Version, "imza.pdf", bytes)).IsSuccess);
         await using (var db = database.CreateDbContext())
@@ -731,7 +1393,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Assert.False((await Service("other").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, "")).IsSuccess);
         Assert.False((await Service("other").GetEntryHistoryAsync(entry.Id)).IsSuccess);
         Assert.False((await worker.LoadAsync("hr", Monday, Monday.AddDays(6))).IsSuccess);
-        Assert.False((await worker.CreatePeriodAsync("Test", Monday, Monday.AddDays(6), Monday.AddDays(7))).IsSuccess);
+        Assert.False((await CreatePeriod(worker, "Test", Monday, Monday.AddDays(6), Monday.AddDays(7))).IsSuccess);
         var maliciousEdit = Input(); maliciousEdit.Id = entry.Id; maliciousEdit.Version = entry.Version;
         Assert.False((await Service("other").SaveEntryAsync(maliciousEdit)).IsSuccess);
         Assert.False((await Service("").LoadAsync("mine", Monday, Monday.AddDays(6))).IsSuccess);
@@ -808,9 +1470,9 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Assert.False((await worker.SaveEntryAsync(overlap)).IsSuccess);
         Success(await worker.SaveEntryAsync(Input()));
         Assert.False((await worker.SaveEntryAsync(Input())).IsSuccess);
-        Assert.False((await hr.CreatePeriodAsync("Bölünmüş", Monday.AddDays(1), Monday.AddDays(6), Monday.AddDays(7))).IsSuccess);
-        Success(await hr.CreatePeriodAsync("Tam hafta", Monday, Monday.AddDays(6), Monday.AddDays(7)));
-        Assert.False((await hr.CreatePeriodAsync("Çakışan", Monday, Monday.AddDays(13), Monday.AddDays(14))).IsSuccess);
+        Assert.False((await CreatePeriod(hr, "Bölünmüş", Monday.AddDays(1), Monday.AddDays(6), Monday.AddDays(7))).IsSuccess);
+        Success(await CreatePeriod(hr, "Tam hafta", Monday, Monday.AddDays(6), Monday.AddDays(7)));
+        Assert.False((await CreatePeriod(hr, "Çakışan", Monday, Monday.AddDays(13), Monday.AddDays(14))).IsSuccess);
     }
 
     [Fact]
@@ -819,7 +1481,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         await Reset(45);
         IOvertimeService worker = Service("worker"), manager = Service("manager"), hr = Service("hr", true);
         Success(await worker.SaveEntryAsync(Input()));
-        var id = Success(await hr.CreatePeriodAsync("Test", Monday, Monday.AddDays(6), Monday.AddDays(8)));
+        var id = Success(await CreatePeriod(hr, "Test", Monday, Monday.AddDays(6), Monday.AddDays(8)));
         var delivery = await Delivery();
         Assert.False((await manager.IssueUnitAsync(delivery.Id, delivery.Version)).IsSuccess);
         var entry = await Entry();
@@ -891,6 +1553,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         var team = Success(await Service("other").LoadAsync("team", Monday, Monday.AddDays(6)));
         Assert.Equal(entry.Id, Assert.Single(team.Entries).Id);
         Success(await Service("other").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
+        Assert.Equal(2, await Dispatch());
         Assert.Equal(new[] { "other@example.org", "manager@example.org" }, _email.Messages.Select(x => x.To));
     }
 
@@ -901,7 +1564,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Success(await Service("worker").SaveEntryAsync(Input()));
         var entry = await Entry();
         Success(await Service("manager").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
-        var id = Success(await Service("hr", true).CreatePeriodAsync("Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        var id = Success(await CreatePeriod(Service("hr", true), "Test", Monday, Monday.AddDays(6), Monday.AddDays(9)));
         var other = Service("other");
         Assert.False((await other.GetReportAsync(id, null, seed.Worker)).IsSuccess);
         Assert.False((await other.GetReportAsync(id, seed.Unit, null)).IsSuccess);
@@ -932,7 +1595,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Success(await Service("manager").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
         // Unapproved entries must never appear on the printable chart.
         Success(await Service("worker").SaveEntryAsync(Input(Monday.AddDays(4))));
-        var periodId = Success(await hr.CreatePeriodAsync("Yetkili çıktı testi", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        var periodId = Success(await CreatePeriod(hr, "Yetkili çıktı testi", Monday, Monday.AddDays(6), Monday.AddDays(9)));
         var delegated = Service("other");
         var report = Success(await delegated.GetReportAsync(periodId, null, seed.Worker));
         Assert.Equal(seed.Worker, Assert.Single(report.Entries).PersonelId);
@@ -1016,7 +1679,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Success(await worker.SaveEntryAsync(Input()));
         var entry = await Entry();
         Success(await manager.ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
-        var id = Success(await hr.CreatePeriodAsync("Test", Monday, Monday.AddDays(6), Monday.AddDays(8)));
+        var id = Success(await CreatePeriod(hr, "Test", Monday, Monday.AddDays(6), Monday.AddDays(8)));
         var delivery = await Delivery();
         Success(await manager.IssueUnitAsync(delivery.Id, delivery.Version));
         delivery = await Delivery();
@@ -1052,7 +1715,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
             var entry = await Entry();
             Success(await Service("manager").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
             var hr = Service("hr", true);
-            var periodId = Success(await hr.CreatePeriodAsync("Hafta içi", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+            var periodId = Success(await CreatePeriod(hr, "Hafta içi", Monday, Monday.AddDays(6), Monday.AddDays(9)));
             var result = Assert.Single(Success(await hr.GetReportAsync(periodId, null, null)).Results);
             Assert.Equal(180, result.RawMinutes);
         }
@@ -1079,7 +1742,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         var entry = await Entry();
         Success(await Service("manager").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
         var hr = Service("hr", true);
-        var periodId = Success(await hr.CreatePeriodAsync("Öğle arası", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        var periodId = Success(await CreatePeriod(hr, "Öğle arası", Monday, Monday.AddDays(6), Monday.AddDays(9)));
         Assert.Equal(expectedMinutes, Assert.Single(Success(await hr.GetReportAsync(periodId, null, null)).Results).RawMinutes);
     }
 
@@ -1105,7 +1768,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         var entry = await Entry();
         Success(await Service("manager").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
         var hr = Service("hr", true);
-        var periodId = Success(await hr.CreatePeriodAsync("Tatil", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        var periodId = Success(await CreatePeriod(hr, "Tatil", Monday, Monday.AddDays(6), Monday.AddDays(9)));
         var preview = Assert.Single(Success(await hr.GetReportAsync(periodId, null, null)).Results);
         Assert.Equal(420, preview.RawMinutes);
         Assert.Equal("2026-11-v3", preview.RuleVersion);
@@ -1150,7 +1813,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         var entry = await Entry();
         Success(await Service("manager").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
         var hr = Service("hr", true);
-        var periodId = Success(await hr.CreatePeriodAsync("Yarım gün", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        var periodId = Success(await CreatePeriod(hr, "Yarım gün", Monday, Monday.AddDays(6), Monday.AddDays(9)));
         var report = Success(await hr.GetReportAsync(periodId, null, null));
         Assert.Contains(date, report.PublicHolidays);
         var gross = 1200 - startMinute;
@@ -1232,7 +1895,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         var entry = await Entry();
         Success(await Service("manager").ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
         var hr = Service("hr", true);
-        var periodId = Success(await hr.CreatePeriodAsync("Sabah mesaisi", Monday, Monday.AddDays(6), Monday.AddDays(9)));
+        var periodId = Success(await CreatePeriod(hr, "Sabah mesaisi", Monday, Monday.AddDays(6), Monday.AddDays(9)));
         var report = Success(await hr.GetReportAsync(periodId, null, null));
         Assert.Equal(expectedNet, Assert.Single(report.Results).RawMinutes);
         Assert.Equal(expectedNet, OvertimeCalculator.NetMinutes(date, Assert.Single(report.Entries).Intervals, report.PublicHolidays, report.PublicHolidayStartMinutes));

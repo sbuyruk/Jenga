@@ -1,6 +1,7 @@
 using Jenga.DataAccess.Data;
 using Jenga.DataAccess.Services.Common;
 using Jenga.DataAccess.Services.IKYS;
+using Jenga.Models.Common;
 using Jenga.Models.Enums;
 using Jenga.Models.IKYS;
 using Jenga.Utility.Logging;
@@ -183,7 +184,10 @@ public sealed class PendingApprovalsTests
         Assert.Equal(reject ? 2 : 1, record.AmirOnayi);
         Assert.Equal("manager", record.Degistiren);
         if (reject) Assert.Equal("Uygun değil", record.OnayRedAciklama);
-        Assert.Single(data.Email.Messages);
+        var mail = await db.EmailQueue.SingleAsync();
+        Assert.Equal(reject ? "Task.Rejected" : "Task.Approved", mail.Topic);
+        Assert.Equal("employee@example.test", mail.Recipient);
+        Assert.Equal(EmailStatus.Pending, mail.Status);
         Assert.True((await service.ApproveAsync(20, 1)).IsFailure);
     }
 
@@ -350,26 +354,14 @@ public sealed class PendingApprovalsTests
             => Task.FromResult<IReadOnlyList<int>>([]);
     }
 
-    private sealed class Email : IEmailService
-    {
-        public List<string> Messages { get; } = [];
-        public Task SendAsync(string to, string subject, string htmlBody, CancellationToken cancellationToken = default)
-            => SendAsync([to], subject, htmlBody, cancellationToken);
-        public Task SendAsync(IEnumerable<string> recipients, string subject, string htmlBody, CancellationToken cancellationToken = default)
-        {
-            Messages.Add(htmlBody);
-            return Task.CompletedTask;
-        }
-    }
 
     private sealed class TestData : IDbContextFactory<ApplicationDbContext>, IAsyncDisposable
     {
         private readonly SqliteConnection _connection = new("Data Source=:memory:");
-        public Email Email { get; } = new();
         public ApplicationDbContext CreateDbContext() => new TestContext(
             new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(_connection).Options);
         public GorevOnayService Service(bool manage = true, bool view = true)
-            => new(this, NullLogService.Instance, Email, new Authorization(manage, view));
+            => new(this, NullLogService.Instance, new Authorization(manage, view));
 
         public static async Task<TestData> CreateAsync()
         {
@@ -409,7 +401,7 @@ public sealed class PendingApprovalsTests
                 var keep = new HashSet<Type>
                 {
                     typeof(Personel), typeof(IsBilgileri), typeof(BirimTanim), typeof(UnvanTanim),
-                    typeof(GorevTanim), typeof(GorevOnay), typeof(IletisimBilgileri), typeof(Harcirah)
+                    typeof(QueuedEmail), typeof(GorevTanim), typeof(GorevOnay), typeof(IletisimBilgileri), typeof(Harcirah)
                 };
                 foreach (var type in modelBuilder.Model.GetEntityTypes().Select(x => x.ClrType).Where(x => !keep.Contains(x)).ToList())
                     modelBuilder.Ignore(type);

@@ -8,6 +8,7 @@ FAZLA MESAİ TEST VERİLERİNİ TEMİZLEME
 
 KAPSAM: Aşağıdaki fazla mesai tablolarındaki TÜM kayıtlar silinir.
 Test/gerçek kayıt ayrımı yapan bir alan yoktur; betik bu ayrımı yapamaz.
+Ortak PortalApps tabloları korunur. Bekleyen JENGA mesai iletileri varsa temizleme durur.
 Dönemlerle birlikte kesinleşmiş dönemler ve yüklenen imzalı belgeler de silinir.
 Personel, iş bilgileri, birim, unvan, menü ve genel rol/izin tablolarına dokunulmaz.
 Tablolar, ilişkiler ve identity sayaçları korunur.
@@ -90,6 +91,10 @@ END;
 SET XACT_ABORT ON;
 BEGIN TRY
     BEGIN TRANSACTION;
+    IF EXISTS (SELECT 1 FROM dbo.PortalToplantiOutbox_Table WHERE SourceApp='JENGA' AND MessageKind='HtmlEmail'
+        AND Topic IN (N'Overtime.Collection', N'Overtime.Cancellation', N'Overtime.Entry')
+        AND Status IN ('Pending','Processing','Waiting','Failed'))
+        THROW 50002, N'Ortak kuyrukta gönderilebilecek fazla mesai e-postaları var. Önce bunları kontrol edin.', 1;
     SET @Sira = 1;
     WHILE @Sira <= 8
     BEGIN

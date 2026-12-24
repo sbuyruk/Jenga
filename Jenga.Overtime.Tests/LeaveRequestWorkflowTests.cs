@@ -365,7 +365,14 @@ public sealed class LeaveRequestWorkflowTests
         var save = Success(await employee.SaveAsync(Request(LeaveType.Paid, Friday, Friday.AddDays(3)), false));
         var id = save.Id;
         Assert.False(save.NotificationFailed);
-        Assert.Equal(2, data.Email.Messages.Count);
+        await using (var queue = data.CreateDbContext())
+        {
+            var messages = await queue.EmailQueue.ToListAsync();
+            Assert.Equal(2, messages.Count);
+            Assert.All(messages, m => Assert.True(m.BatchId == id && m.Status == EmailStatus.Pending));
+            Assert.Contains(messages, m => m.Topic == "Leave.Office" && m.Recipient == "izinonaymailgrubu@tskgv.local");
+            Assert.Contains(messages, m => m.Topic == "Leave.IslemBekliyor" && m.Recipient == "employee@tskgv.local");
+        }
         Assert.Null(Success(await employee.DetailAsync(id, false)).DocumentUrl);
         Assert.True((await office.DecideAsync(id, LeaveDecision.Approve, null, true)).IsFailure);
         Assert.True((await employee.DecideAsync(id, LeaveDecision.Check, null, false)).IsFailure);
@@ -431,14 +438,16 @@ public sealed class LeaveRequestWorkflowTests
         Assert.Equal(2, pending.FutureOffset?.OffsetDays);
         Assert.Equal(past.AddYears(1), pending.FutureOffset?.SourceStart);
         Assert.Equal(2, pending.DocumentInfo?.PersonnelNumber);
-        Assert.Contains(data.Email.Messages, message => message.Contains($"/ikys/leave-requests/print/{id}"));
-        Assert.Contains(data.Email.Messages, message => message.Contains("Mahsup Dilekçesini Yazdır"));
+        var bodies = await data.QueuedBodiesAsync();
+        Assert.Contains(bodies, message => message.Contains($"/ikys/leave-requests/print/{id}"));
+        Assert.Contains(bodies, message => message.Contains("Mahsup Dilekçesini Yazdır"));
         Assert.True((await data.Service("stranger").DetailAsync(id, false)).IsFailure);
         Assert.True((await employee.LoadFormAsync(id, false)).Value.Input.RequestFuturePeriodOffset);
 
         Assert.True((await office.DecideAsync(id, LeaveDecision.Check, null, false)).IsSuccess);
-        Assert.Contains("İzin Belgesini Yazdır", data.Email.Messages.Last());
-        Assert.DoesNotContain("Mahsup Dilekçesini Yazdır", data.Email.Messages.Last());
+        var last = (await data.QueuedBodiesAsync()).Last();
+        Assert.Contains("İzin Belgesini Yazdır", last);
+        Assert.DoesNotContain("Mahsup Dilekçesini Yazdır", last);
         var checkedDetail = Success(await office.DetailAsync(id, true));
         Assert.Equal(new[] { 103, 106 }, checkedDetail.FutureOffset?.Targets.Select(x => x.Id));
         Assert.Equal(2, checkedDetail.FutureOffset?.OffsetDays);
@@ -580,7 +589,7 @@ public sealed class LeaveRequestWorkflowTests
         Assert.Equal("20", detail.DocumentInfo.Entitlement);
         Assert.Equal(3, detail.DocumentInfo.UsedDays[LeaveType.Marriage]);
         Assert.DoesNotContain(LeaveType.Paid, detail.DocumentInfo.UsedDays.Keys);
-        Assert.Contains($"https://jenga.example.test/ikys/leave-requests/print/{id}", data.Email.Messages.Last());
+        Assert.Contains($"https://jenga.example.test/ikys/leave-requests/print/{id}", (await data.QueuedBodiesAsync()).Last());
         Assert.True((await data.Service("stranger").DetailAsync(id, false)).IsFailure);
         Assert.True((await data.Service("stranger").DetailAsync(id, true)).IsFailure);
     }
@@ -603,7 +612,7 @@ public sealed class LeaveRequestWorkflowTests
         var detail = Success(await office.DetailAsync(303, true));
         Assert.Null(detail.DocumentInfo);
         Assert.Null(detail.DocumentUrl);
-        Assert.DoesNotContain("Yazdır", Assert.Single(data.Email.Messages));
+        Assert.DoesNotContain("Yazdır", Assert.Single(await data.QueuedBodiesAsync()));
         Assert.True((await office.DecideAsync(303, LeaveDecision.Approve, null, false)).IsSuccess);
         Assert.Equal(Status.KayitlaraIslendi, Success(await office.DetailAsync(303, true)).Row.Status);
     }
@@ -635,7 +644,8 @@ public sealed class LeaveRequestWorkflowTests
         Assert.True((await office.DecideAsync(id, LeaveDecision.Approve, null, true)).IsFailure);
         Assert.Equal(Status.KontrolEdildi, Success(await employee.DetailAsync(id, false)).Row.Status);
 
-        data.Email.Fail = true;
+        await using (var setup = data.CreateDbContext())
+            await setup.Database.ExecuteSqlRawAsync("CREATE TRIGGER FailMail BEFORE INSERT ON PortalToplantiOutbox_Table BEGIN SELECT RAISE(ABORT, 'test'); END;");
         var rejected = Success(await office.DecideAsync(id, LeaveDecision.Reject, "Tarih uygun değil.", false));
         Assert.True(rejected.NotificationFailed);
         var detail = Success(await employee.DetailAsync(id, false));
@@ -716,6 +726,24 @@ public sealed class LeaveRequestWorkflowTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OfficeSelectionControlsRequestAndDecisionQueues(bool notify)
+    {
+        await using var data = await TestData.CreateAsync();
+        data.Configuration["LeaveRequests:NotificationGroup"] = "group@example.org;GROUP@example.org;second@example.org";
+        var office = data.Service("office", manage: true);
+        var input = Request(LeaveType.Unpaid, Friday, Friday.AddDays(2));
+        input.Notify = notify;
+        var id = Success(await office.SaveAsync(input, true)).Id;
+        Success(await office.DecideAsync(id, LeaveDecision.Check, null, false));
+        Success(await office.DecideAsync(id, LeaveDecision.Approve, null, true));
+        await using var db = data.CreateDbContext();
+        Assert.Equal(notify ? 5 : 0, await db.EmailQueue.CountAsync());
+        Assert.Equal(notify ? 2 : 0, await db.EmailQueue.CountAsync(x => x.Topic == "Leave.Office"));
+    }
+
+    [Theory]
     [InlineData(AskerSivil.Sivil, 3)]
     [InlineData(AskerSivil.Asker, 0)]
     public async Task UnpaidLeaveUpdatesOnlyCivilianEntitlementStart(AskerSivil employment, int expectedDays)
@@ -763,19 +791,6 @@ public sealed class LeaveRequestWorkflowTests
             Task.FromResult<IReadOnlyList<int>>([]);
     }
 
-    private sealed class TestEmail : IEmailService
-    {
-        public List<string> Messages { get; } = [];
-        public bool Fail { get; set; }
-        public Task SendAsync(string to, string subject, string htmlBody, CancellationToken cancellationToken = default) =>
-            SendAsync([to], subject, htmlBody, cancellationToken);
-        public Task SendAsync(IEnumerable<string> recipients, string subject, string htmlBody, CancellationToken cancellationToken = default)
-        {
-            if (Fail) throw new InvalidOperationException("Test bildirimi gönderilemedi.");
-            Messages.Add(htmlBody);
-            return Task.CompletedTask;
-        }
-    }
 
     private sealed class TestData : IDbContextFactory<ApplicationDbContext>, IAsyncDisposable
     {
@@ -784,10 +799,14 @@ public sealed class LeaveRequestWorkflowTests
         {
             ["LeaveRequests:PortalDocumentBaseUrl"] = "https://portal.example.test"
         }).Build();
-        public TestEmail Email { get; } = new();
+        public async Task<List<string>> QueuedBodiesAsync()
+        {
+            await using var db = CreateDbContext();
+            return await db.EmailQueue.OrderBy(x => x.Id).Select(x => x.HtmlBody).ToListAsync();
+        }
 
         public LeaveRequestWorkflow Service(string name, bool manage = false) =>
-            new(this, new Authorization(name, manage), NullLogService.Instance, Email, Configuration);
+            new(this, new Authorization(name, manage), NullLogService.Instance, Configuration);
 
         public ApplicationDbContext CreateDbContext() =>
             new TestContext(new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(_connection).Options);
@@ -824,7 +843,7 @@ public sealed class LeaveRequestWorkflowTests
                 {
                     typeof(Personel), typeof(IsBilgileri), typeof(BirimTanim), typeof(UnvanTanim), typeof(GorevTanim),
                     typeof(IletisimBilgileri), typeof(IzinTalep), typeof(IzinTanim), typeof(IzinDonem), typeof(IzinHareket),
-                    typeof(ResmiTatil), typeof(Aile), typeof(Il), typeof(Ilce), typeof(Mahsup)
+                    typeof(QueuedEmail), typeof(ResmiTatil), typeof(Aile), typeof(Il), typeof(Ilce), typeof(Mahsup)
                 };
                 foreach (var type in modelBuilder.Model.GetEntityTypes().Select(x => x.ClrType).Where(x => !keep.Contains(x)).ToList())
                     modelBuilder.Ignore(type);

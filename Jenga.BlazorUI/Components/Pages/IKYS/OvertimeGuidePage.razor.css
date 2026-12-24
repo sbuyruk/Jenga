@@ -118,3 +118,20 @@
     border-radius: .5rem;
 }
 .ot-guide-figure figcaption { margin-top: .55rem; font-size: .9rem; }
+.ot-guide-dialog {
+    display: grid;
+    grid-template-columns: minmax(0, 4fr) minmax(0, 5fr);
+    gap: 1.5rem;
+    align-items: center;
+    margin: 1rem 0;
+}
+.ot-guide-dialog .ot-guide-figure,
+.ot-guide-dialog > ol,
+.ot-guide-dialog p:last-child { margin: 0; }
+.ot-guide-dialog .ot-guide-figure { max-width: 524px; }
+.ot-guide-dialog + p { margin-top: 1.25rem; }
+.ot-guide-example .ot-guide-figure { max-width: 44rem; margin-inline: auto; }
+@media (max-width: 760px) {
+    .ot-guide-dialog { grid-template-columns: 1fr; gap: .75rem; }
+    .ot-guide-dialog .ot-guide-figure { margin-inline: auto; }
+}
