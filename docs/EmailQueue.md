@@ -20,6 +20,13 @@ JENGA fazla mesai, izin ve görev bildirimlerini alıcı başına bir satır ola
 - **Başarısız** kayıtların son hata açıklamasını SharePoint görevi `LastError` alanına yazar. Sekiz deneme sonrasında otomatik tekrar biter. Yetkili kullanıcı uygun kayıtları seçerek aynı satırı yeniden kuyruğa alabilir. Teslimi kaydedilmiş, durdurulmuş, içeriği silinmiş veya dönem durumu değişmiş iletiler tekrar gönderilemez.
 - **İptal edilen** kayıtlar tekrar işlenmez. Fazla mesai çağrısı geri çekildiğinde bekleyen gönderimler durur. İptal e-postası seçildiyse ilk çağrının teslim kaydı ve alıcı adresi doğrulanır. Gönderim sürüyorsa ilgili iptal iletisi `Waiting` durumunda bekler. SharePoint görevi ilk iletinin sonucuna göre iptal iletisini sıraya alır veya iptal eder. Teslim kaydı olmayan eski dönemler için alıcı listesi yeniden üretilmez.
 
+## Test e-postası gönderme
+
+1. **Yetkilendirme → E-posta Kuyruğu** ekranında **Test E-postası Gönder** düğmesini seçin. Test gönderimi ve başarısız testleri tekrarlama için **Sistem Yöneticisi** rolü ve `Admin/Manage` yetkisi gerekir.
+2. JENGA, oturumdaki personelin geçerli internet e-posta adresini, yoksa intranet adresini getirir. Adres bulunamazsa alan boş açılır. Tek bir adres girin ve önizlemeyi kontrol edin. Kayıtlı adresinizde adınız ve soyadınız, farklı bir adreste genel bir selamlama kullanılır.
+3. **Onayla ve kuyruğa al** düğmesine basın. **Vazgeç** seçeneği kayıt oluşturmaz. İleti, diğer bildirimlerle aynı SharePoint görevi tarafından işlenir.
+4. Ekran yeni kayıt numarasına göre filtrelenir. **Yenile** ile durumu ve varsa hata açıklamasını inceleyin. İletinin ulaştığını alıcının posta kutusundan doğrulayın. Tüm kayıtları tekrar görmek için **Temizle** düğmesini kullanın.
+
 ## Yeni bildirim ekleme
 
 İşlemle birlikte kaydetmek için aynı `ApplicationDbContext` içinde `EmailQueue.Enqueue` veya `EmailQueue.TryEnqueue` kullanın ve değişiklikleri birlikte kaydedin. Toplu bildirimler için aynı tür, grup ve adres birleşimi benzersizdir. Bağımsız iletilerde `IEmailService.SendAsync` kullanılabilir. Başarılı dönüş, iletinin kuyruğa kaydedildiğini gösterir. Adres ve konuyu doğrulayın, kullanıcıdan gelen içeriği HTML için kodlayın. Gönderim kuralları ve veritabanı alanları [PortalApps sözleşmesinde](PortalApps-Ortak-Eposta-Prompt.md) açıklanmıştır.

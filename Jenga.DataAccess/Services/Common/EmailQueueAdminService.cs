@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Mail;
 using Jenga.DataAccess.Data;
 using Jenga.Models.Common;
 using Jenga.Models.Enums;
@@ -12,10 +14,23 @@ public enum MailFilter { All, Waiting, Sent, Failed, Cancelled }
 
 public sealed record MailRetry(int Id, DateTime UpdatedUtc);
 
+public sealed record TestMailProfile(string FullName, string Address)
+{
+    public const string Subject = "JENGA – Test E-postası";
+    public const string Message = "Bu e-posta, JENGA ortak e-posta gönderim sisteminin çalışmasını doğrulamak amacıyla gönderilmiştir.";
+    public const string Signature = "JENGA Sistem Yönetimi";
+
+    public string Greeting(string recipient) =>
+        !string.IsNullOrWhiteSpace(FullName) && Address.Length > 0 &&
+        Address.Equals(recipient.Trim(), StringComparison.OrdinalIgnoreCase)
+            ? $"Sayın {FullName}," : "Merhaba,";
+}
+
 public sealed record MailRow(int Id, string Topic, string Recipient, string Subject, EmailStatus Status,
     int Attempts, DateTime CreatedUtc, DateTime UpdatedUtc, DateTime AvailableUtc, bool CanRetry, string? LastError);
 
-public sealed record MailList(List<MailRow> Rows, int Waiting, int Sent, int Failed, int Cancelled, int Page, bool CanManage)
+public sealed record MailList(List<MailRow> Rows, int Waiting, int Sent, int Failed, int Cancelled, int Page, bool CanManage,
+    TestMailProfile? TestProfile = null)
 {
     public const int PageSize = 25;
     public int Count(MailFilter filter) => filter switch
@@ -29,6 +44,7 @@ public sealed record MailList(List<MailRow> Rows, int Waiting, int Sent, int Fai
 public interface IEmailQueueAdminService
 {
     Task<Result<MailList>> ListAsync(MailFilter filter, string? search, int page, CancellationToken ct = default);
+    Task<Result<int>> EnqueueTestAsync(string recipient, CancellationToken ct = default);
     Task<Result> RetryAsync(IReadOnlyCollection<MailRetry> selection, CancellationToken ct = default);
 }
 
@@ -36,8 +52,63 @@ public sealed class EmailQueueAdminService(IDbContextFactory<ApplicationDbContex
     IServiceAuthorizationContext authorization, ILogService log)
     : IEmailQueueAdminService
 {
-    private static IQueryable<QueuedEmail> Retryable(ApplicationDbContext db) =>
+    private static bool IsSingleAddress(string? value) =>
+        value is { Length: > 0 and <= 320 } && !value.Any(char.IsControl)
+        && value.IndexOfAny([',', ';', '<', '>', '\u2028', '\u2029']) < 0
+        && MailAddress.TryCreate(value, out var address) && address.Address == value;
+
+    private static async Task<TestMailProfile?> TestProfileAsync(ApplicationDbContext db, string? user, CancellationToken ct)
+    {
+        var login = user?.Split('\\').Last().Split('@')[0].Trim();
+        if (string.IsNullOrEmpty(login)) return null;
+        var person = await db.Personel_Table.Where(p => p.KullaniciAdi == login &&
+                db.PersonelRol_Table.Any(pr => pr.PersonelId == p.Id && pr.Role!.Name == "Sistem Yöneticisi"))
+            .Select(p => new { p.Id, p.Adi, p.Soyadi }).SingleOrDefaultAsync(ct);
+        if (person is null) return null;
+
+        var contacts = await db.IletisimBilgileri_Table.Where(x => x.PersonelId == person.Id)
+            .OrderBy(x => x.Id).Select(x => new { x.InternetEPosta, x.IntranetEPosta }).ToListAsync(ct);
+        var address = contacts.Select(x => x.InternetEPosta?.Trim())
+            .Concat(contacts.Select(x => x.IntranetEPosta?.Trim())).FirstOrDefault(IsSingleAddress);
+        return new TestMailProfile($"{person.Adi} {person.Soyadi}".Trim(), address ?? "");
+    }
+
+    public async Task<Result<int>> EnqueueTestAsync(string recipient, CancellationToken ct = default)
+    {
+        try
+        {
+            var denied = Error.Forbidden("Test e-postası gönderme yetkiniz yok.");
+            if (!await authorization.HasPermissionAsync(ModuleName.Admin, Operation.Manage, ct)) return denied;
+            var user = await authorization.GetUserNameAsync(ct);
+            await using var db = await factory.CreateDbContextAsync(ct);
+            var profile = await TestProfileAsync(db, user, ct);
+            if (profile is null) return denied;
+            if (string.IsNullOrWhiteSpace(recipient) || recipient.Any(char.IsControl) || !IsSingleAddress(recipient.Trim()))
+                return Error.Validation("Tek bir geçerli e-posta adresi girin.");
+
+            db.SetCurrentUser(user);
+            var address = recipient.Trim();
+            var body = $"""
+                <p>{WebUtility.HtmlEncode(profile.Greeting(address))}</p>
+                <p>{TestMailProfile.Message}</p>
+                <p>Gönderim talebi tarihi: {DateTime.UtcNow.AddHours(3):dd.MM.yyyy HH:mm}</p>
+                <p><strong>{TestMailProfile.Signature}</strong></p>
+                """;
+            var mail = EmailQueue.Enqueue(db, EmailQueue.Test, address, TestMailProfile.Subject, body);
+            await db.SaveChangesAsync(ct);
+            return mail.Id;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            log.LogException(ex, nameof(EmailQueueAdminService));
+            return Error.Unexpected("Test e-postası kuyruğa alınamadı. Lütfen yeniden deneyin.");
+        }
+    }
+
+    private static IQueryable<QueuedEmail> Retryable(ApplicationDbContext db, bool canTest) =>
         db.EmailQueue.Where(x => x.Status == EmailStatus.Failed
+            && (canTest || x.Topic != EmailQueue.Test)
             && !x.StopRequested && !string.IsNullOrWhiteSpace(x.HtmlBody)
             && !db.EmailDeliveries.Any(d => d.OutboxId == x.Id)
             && (x.Topic != EmailQueue.Collection || db.OvertimePeriods.Any(p => p.Id == x.BatchId && p.Status == OvertimePeriodStatus.Collecting))
@@ -54,6 +125,7 @@ public sealed class EmailQueueAdminService(IDbContextFactory<ApplicationDbContex
 
             var manage = await authorization.HasPermissionAsync(ModuleName.Admin, Operation.Manage, ct);
             await using var db = await factory.CreateDbContextAsync(ct);
+            var profile = manage ? await TestProfileAsync(db, await authorization.GetUserNameAsync(ct), ct) : null;
             var query = db.EmailQueue.AsNoTracking();
             if (!string.IsNullOrWhiteSpace(search))
             {
@@ -66,7 +138,7 @@ public sealed class EmailQueueAdminService(IDbContextFactory<ApplicationDbContex
                 .ToDictionaryAsync(x => x.Status, x => x.Count, ct);
             int Total(EmailStatus status) => counts.GetValueOrDefault(status);
             var result = new MailList([], Total(EmailStatus.Waiting) + Total(EmailStatus.Pending) + Total(EmailStatus.Processing), Total(EmailStatus.Sent),
-                Total(EmailStatus.Failed), Total(EmailStatus.Cancelled), 1, manage);
+                Total(EmailStatus.Failed), Total(EmailStatus.Cancelled), 1, manage, profile);
             page = Math.Clamp(page, 1, result.Pages(filter));
             query = filter switch
             {
@@ -77,7 +149,7 @@ public sealed class EmailQueueAdminService(IDbContextFactory<ApplicationDbContex
                 _ => query
             };
             // Return metadata only. The stored message may contain private HR information.
-            var retryable = Retryable(db);
+            var retryable = Retryable(db, profile is not null);
             var rows = await query.OrderByDescending(x => x.UpdatedUtc).ThenByDescending(x => x.Id)
                 .Skip((page - 1) * MailList.PageSize).Take(MailList.PageSize)
                 .Select(x => new MailRow(x.Id, x.Topic, x.Recipient, x.Subject, x.Status, x.Attempts,
@@ -109,7 +181,8 @@ public sealed class EmailQueueAdminService(IDbContextFactory<ApplicationDbContex
             var ids = selected.Select(x => x.Id).ToArray();
             await using var db = await factory.CreateDbContextAsync(ct);
             await using var tx = await db.Database.BeginTransactionAsync(ct);
-            var eligible = Retryable(db).Where(x => ids.Contains(x.Id));
+            var canTest = await TestProfileAsync(db, user, ct) is not null;
+            var eligible = Retryable(db, canTest).Where(x => ids.Contains(x.Id));
             var rows = await eligible.Select(x => new { x.Id, x.UpdatedUtc })
                 .OrderBy(x => x.Id).ToListAsync(ct);
             var conflict = Result.Failure(Error.Conflict("Seçim değişti veya artık gönderilemez. Hiçbir e-posta kuyruğa alınmadı. Listeyi yenileyin."));

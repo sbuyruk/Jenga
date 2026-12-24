@@ -20,6 +20,7 @@ public partial class EmailQueuePanel
     private List<MailRow> _confirm = [];
     private string _input = "", _search = "";
     private string? _error, _message;
+    private string? _testRecipient, _testError;
     private bool _busy, _warning, _focusCancel;
     private ElementReference _cancel;
     private DateTime _loaded;
@@ -49,6 +50,7 @@ public partial class EmailQueuePanel
 
     private static string Source(string topic) => topic switch
     {
+        EmailQueue.Test => "Test e-postası",
         "Overtime.Collection" => "Fazla mesai çağrısı",
         "Overtime.Cancellation" => "Çağrı iptali",
         "Overtime.Entry" => "Fazla mesai",
@@ -77,7 +79,8 @@ public partial class EmailQueuePanel
         return SearchAsync();
     }
 
-    private bool CanRefresh => !_busy && _selected.Count == 0 && _confirm.Count == 0 && _input.Trim() == _search;
+    private bool DialogOpen => _confirm.Count > 0 || _testRecipient is not null;
+    private bool CanRefresh => !_busy && _selected.Count == 0 && !DialogOpen && _input.Trim() == _search;
 
     private async Task RefreshAsync(CancellationToken ct)
     {
@@ -122,14 +125,54 @@ public partial class EmailQueuePanel
 
     private void ShowConfirmation(IEnumerable<MailRow> rows)
     {
-        if (_busy || _list?.CanManage != true) return;
+        if (_busy || DialogOpen || _list?.CanManage != true) return;
         _confirm = rows.Where(x => x.CanRetry).ToList();
         _focusCancel = _confirm.Count > 0;
     }
 
     private void CloseConfirmation()
     {
-        if (!_busy) _confirm.Clear();
+        if (_busy) return;
+        _confirm.Clear();
+        _testRecipient = _testError = null;
+    }
+
+    private void ShowTest()
+    {
+        if (_busy || DialogOpen || _list?.TestProfile is not { } profile) return;
+        _testRecipient = profile.Address;
+        _focusCancel = true;
+    }
+
+    private void ChangeTestRecipient(ChangeEventArgs args)
+    {
+        if (_busy || _testRecipient is null) return;
+        _testRecipient = args.Value?.ToString() ?? "";
+        _testError = null;
+    }
+
+    private async Task ConfirmTestAsync()
+    {
+        if (_busy || _list?.TestProfile is null || string.IsNullOrWhiteSpace(_testRecipient)) return;
+        _busy = true;
+        try
+        {
+            var recipient = _testRecipient;
+            var result = await Queue.EnqueueTestAsync(recipient);
+            if (result.IsFailure)
+            {
+                _testError = result.Error.Message;
+                return;
+            }
+            _testRecipient = _testError = null;
+            _selected.Clear();
+            _filter = MailFilter.All;
+            _input = _search = $"#{result.Value}";
+            _warning = false;
+            _message = $"Test e-postası {recipient.Trim()} adresi için kuyruğa alındı. Kayıt #{result.Value}.";
+            Apply(await Queue.ListAsync(_filter, _search, 1));
+        }
+        finally { _busy = false; }
     }
 
     private async Task RetryAsync()

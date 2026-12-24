@@ -26,6 +26,7 @@ public sealed class OvertimeDatabase : IAsyncLifetime, IDbContextFactory<Applica
             var keep = new HashSet<Type>
             {
                 typeof(Personel), typeof(IletisimBilgileri), typeof(IsBilgileri), typeof(BirimTanim), typeof(UnvanTanim), typeof(GorevTanim), typeof(ResmiTatil),
+                typeof(Role), typeof(PersonelRole),
                 typeof(QueuedEmail), typeof(OvertimeEntry), typeof(OvertimeInterval), typeof(OvertimePeriod), typeof(OvertimeDelivery), typeof(EmailDelivery),
                 typeof(OvertimeSchedule), typeof(OvertimePersonResult), typeof(OvertimeEvent), typeof(OvertimeDelegation)
             };
@@ -159,6 +160,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
             DELETE FROM OvertimePeriod_Table; DELETE FROM OvertimeSchedule_Table;
             DELETE FROM ResmiTatil_Table;
             DELETE FROM IletisimBilgileri_Table;
+            DELETE FROM Auth_PersonnelRole_Table; DELETE FROM Auth_Role_Table;
             DELETE FROM IsBilgileri_Table; DELETE FROM GorevTanim_Table; DELETE FROM Personel_Table; DELETE FROM BirimTanim_Table; DELETE FROM UnvanTanim_Table;
             """);
         var people = new[] { "worker", "manager", "other", "hr" }.Select((x, i) => new Personel { Adi = x, Soyadi = "Test", SicilNo = i + 1, KullaniciAdi = x, Tipi = PersonelTipi.Kadrolu }).ToList();
@@ -267,19 +269,89 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Assert.Empty(failed.HtmlBody);
     }
 
-    private sealed class QueueAuthorization(bool view, bool manage) : IServiceAuthorizationContext
+    private sealed class QueueAuthorization(bool view, bool manage, string login) : IServiceAuthorizationContext
     {
-        public Task<string?> GetUserNameAsync(CancellationToken ct = default) => Task.FromResult<string?>("queue-admin");
+        public Task<string?> GetUserNameAsync(CancellationToken ct = default) => Task.FromResult<string?>(login);
         public Task<IReadOnlyList<int>> GetAuthorizedRegionIdsAsync(CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<int>>([]);
         public Task<bool> HasPermissionAsync(ModuleName module, Operation op, CancellationToken ct = default)
             => Task.FromResult(module == ModuleName.Admin && (op == Operation.View && view || op == Operation.Manage && manage));
     }
 
-    private EmailQueueAdminService QueueAdmin(bool view = true, bool manage = true)
+    private EmailQueueAdminService QueueAdmin(bool view = true, bool manage = true, string login = "queue-admin")
     {
         var log = new LogService([_log]);
-        return new(database, new QueueAuthorization(view, manage), log);
+        return new(database, new QueueAuthorization(view, manage, login), log);
+    }
+
+    [Fact]
+    public async Task TestMailUsesCurrentAdministratorAndOnlyEnqueuesOneConfirmedAddress()
+    {
+        var seed = await Reset();
+        await using var db = database.CreateDbContext();
+        var person = await db.Personel_Table.SingleAsync(p => p.Id == seed.Worker);
+        person.Adi = "Ali <A>";
+        var contact = await db.IletisimBilgileri_Table.SingleAsync(x => x.PersonelId == person.Id);
+        contact.IntranetEPosta = "backup@example.org";
+        db.PersonelRol_Table.Add(new() { PersonelId = person.Id, Role = new Role { Name = "Sistem Yöneticisi" } });
+        await db.SaveChangesAsync();
+        var admin = QueueAdmin(login: @"DOMAIN\worker");
+        var profile = Success(await admin.ListAsync(MailFilter.All, null, 1)).TestProfile!;
+        Assert.Equal("worker@example.org", profile.Address);
+        Assert.Equal("Ali <A> Test", profile.FullName);
+        foreach (var invalid in new[] { "", "not an email", "a@example.org,b@example.org", "a@example.org;b@example.org",
+                     "a@example.org\r\nBcc: b@example.org", "Ali <a@example.org>" })
+            Assert.True((await admin.EnqueueTestAsync(invalid)).IsFailure);
+        Assert.Empty(await db.EmailQueue.ToListAsync());
+        var id = Success(await admin.EnqueueTestAsync(" worker@example.org "));
+        var mail = await db.EmailQueue.SingleAsync();
+        Assert.Equal(id, mail.Id);
+        Assert.Equal("worker@example.org", mail.Recipient);
+        Assert.Equal(@"DOMAIN\worker", mail.UserLogin);
+        Assert.Equal("JENGA – Test E-postası", mail.Subject);
+        Assert.Equal(("JENGA", "HtmlEmail", EmailQueue.Test, EmailStatus.Pending),
+            (mail.SourceApp, mail.MessageKind, mail.Topic, mail.Status));
+        Assert.Contains("Sayın Ali &lt;A&gt; Test,", mail.HtmlBody);
+        Assert.Contains("Gönderim talebi tarihi", mail.HtmlBody);
+        Assert.Contains("JENGA Sistem Yönetimi", mail.HtmlBody);
+        Assert.Empty(_email.Messages);
+        Assert.Equal(1, await Dispatch());
+        Assert.Equal("worker@example.org", Assert.Single(_email.Messages).To);
+        contact.InternetEPosta = "invalid";
+        await db.SaveChangesAsync();
+        Assert.Equal("backup@example.org", Success(await admin.ListAsync(MailFilter.All, null, 1)).TestProfile!.Address);
+        var other = Success(await admin.EnqueueTestAsync("other@example.org"));
+        var second = await db.EmailQueue.SingleAsync(x => x.Id == other);
+        Assert.Equal("other@example.org", second.Recipient);
+        Assert.Contains("Merhaba,", second.HtmlBody);
+        Assert.DoesNotContain("Ali", second.HtmlBody);
+    }
+
+    [Fact]
+    public async Task TestMailRequiresSystemRoleEvenForManagersAndRechecksBeforeEnqueueAndRetry()
+    {
+        var seed = await Reset();
+        await using var db = database.CreateDbContext();
+        const string address = "worker@example.org";
+        var role = new PersonelRole { PersonelId = seed.Worker, Role = new Role { Name = "Sistem Yöneticisi" } };
+        db.PersonelRol_Table.Add(role);
+        await db.SaveChangesAsync();
+        var admin = QueueAdmin(login: "worker@example.org");
+        var viewer = QueueAdmin(manage: false, login: "worker");
+        Assert.Null(Success(await viewer.ListAsync(MailFilter.All, null, 1)).TestProfile);
+        Assert.True((await viewer.EnqueueTestAsync(address)).IsFailure);
+        Assert.NotNull(Success(await admin.ListAsync(MailFilter.All, null, 1)).TestProfile);
+        var id = Success(await admin.EnqueueTestAsync(address));
+        var mail = await db.EmailQueue.SingleAsync();
+        mail.Status = EmailStatus.Failed;
+        db.PersonelRol_Table.Remove(role);
+        await db.SaveChangesAsync();
+        Assert.True((await admin.EnqueueTestAsync(address)).IsFailure);
+        var list = Success(await admin.ListAsync(MailFilter.Failed, null, 1));
+        Assert.Null(list.TestProfile);
+        Assert.False(Assert.Single(list.Rows).CanRetry);
+        Assert.True((await admin.RetryAsync([new(id, mail.UpdatedUtc)])).IsFailure);
+        Assert.Equal(1, await db.EmailQueue.CountAsync(x => x.Status == EmailStatus.Failed));
     }
 
     [Fact]

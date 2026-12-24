@@ -3,16 +3,22 @@
 @inject IEmailQueueAdminService Queue
 
 <section class="mail-queue" aria-labelledby="queue-title" aria-busy="@_busy">
-    <div inert="@(_confirm.Count > 0)">
+    <div inert="@DialogOpen">
         <header class="d-flex gap-3 align-items-center justify-content-between flex-wrap mb-3">
             <div>
                 <h3 class="mb-1" id="queue-title">E-posta Kuyruğu</h3>
                 <div class="small text-body-secondary">JENGA e-postalarını SharePoint gönderir. Gönderildi durumu SMTP sunucusunun kabulünü gösterir.</div>
             </div>
-            <div class="d-flex align-items-center gap-3">
+            <div class="d-flex flex-wrap align-items-center gap-2">
                 @if (_list is not null)
                 {
                     <span class="small text-body-secondary">Son güncelleme @Time(_loaded, "HH:mm:ss")</span>
+                }
+                @if (_list?.TestProfile is not null)
+                {
+                    <button type="button" class="btn btn-primary" disabled="@_busy" @onclick="ShowTest">
+                        <i class="bi bi-envelope-check me-1" aria-hidden="true"></i>Test E-postası Gönder
+                    </button>
                 }
                 <button type="button" class="btn btn-outline-primary" disabled="@_busy" @onclick="() => LoadAsync(Page)">
                     <i class="bi bi-arrow-clockwise me-1" aria-hidden="true"></i>Yenile
@@ -149,7 +155,43 @@
             </div>
         }
     </div>
-    @if (_confirm.Count > 0)
+    @if (_testRecipient is not null && _list?.TestProfile is { } profile)
+    {
+        <div class="modal show d-block bg-dark bg-opacity-50" role="dialog" aria-modal="true" aria-labelledby="test-title"
+             @onkeydown='e => { if (e.Key == "Escape") CloseConfirmation(); }'>
+            <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="test-title">Test e-postası gönder</h5>
+                        <button class="btn-close" aria-label="Kapat" @onclick="CloseConfirmation" disabled="@_busy"></button>
+                    </div>
+                    <div class="modal-body">
+                        <label class="form-label" for="test-address">Alıcı e-posta adresi</label>
+                        <input id="test-address" type="email" class="form-control" maxlength="320" required disabled="@_busy"
+                               value="@_testRecipient" @oninput="ChangeTestRecipient"
+                               aria-describedby="test-hint" />
+                        <div class="form-text" id="test-hint">Onayladığınızda JENGA, yalnızca bu adres için bir test e-postasını kuyruğa alır.</div>
+                        @if (_testError is not null)
+                        { <div class="alert alert-warning mt-3 mb-0" role="alert">@_testError</div> }
+                        <div class="rounded border bg-body-tertiary p-3 mt-3 text-break">
+                            <strong>@TestMailProfile.Subject</strong>
+                            <div class="mt-2">@profile.Greeting(_testRecipient)</div>
+                            <div class="mt-2">@TestMailProfile.Message</div>
+                            <div class="small text-body-secondary mt-2">Gönderim talebi tarihi onay anında eklenir.</div>
+                            <strong class="d-block mt-2">@TestMailProfile.Signature</strong>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button class="btn btn-outline-secondary" @ref="_cancel" @onclick="CloseConfirmation" disabled="@_busy">Vazgeç</button>
+                        <button class="btn btn-primary" @onclick="ConfirmTestAsync" disabled="@(_busy || string.IsNullOrWhiteSpace(_testRecipient))">
+                            Onayla ve kuyruğa al
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+    else if (_confirm.Count > 0)
     {
         <div class="modal show d-block bg-dark bg-opacity-50" role="dialog" aria-modal="true" aria-labelledby="retry-title"
              @onkeydown='e => { if (e.Key == "Escape") CloseConfirmation(); }'>
