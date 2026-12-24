@@ -11,9 +11,13 @@ public sealed class QueuedEmail
 {
     public const string Source = "JENGA";
     public const string Kind = "HtmlEmail";
+    public const string PortalSource = "PortalApps";
+    public const string MeetingKind = "Meeting";
+    public const string CalendarKind = "CalendarEmail";
     public const int MaxAttempts = 8;
 
     public int Id { get; set; }
+    public int? MeetingId { get; set; }
     [MaxLength(32)] public string SourceApp { get; set; } = Source;
     [MaxLength(32)] public string MessageKind { get; set; } = Kind;
     [MaxLength(80)] public required string Topic { get; set; }

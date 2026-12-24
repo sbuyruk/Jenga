@@ -16,6 +16,7 @@ public partial class EmailQueuePanel
     ];
     private MailList? _list;
     private MailFilter _filter;
+    private MailSource _source;
     private readonly HashSet<int> _selected = [];
     private List<MailRow> _confirm = [];
     private string _input = "", _search = "";
@@ -48,7 +49,15 @@ public partial class EmailQueuePanel
         _ => ("İptal edildi", "secondary")
     };
 
-    private static string Source(string topic) => topic switch
+    private static string NotificationType(MailRow row) => row.MessageKind switch
+    {
+        QueuedEmail.MeetingKind => "Toplantı bildirimi",
+        QueuedEmail.CalendarKind => "Faaliyet takvimi",
+        _ when row.Topic.Length == 0 => "E-posta",
+        _ => TopicName(row.Topic)
+    };
+
+    private static string TopicName(string topic) => topic switch
     {
         EmailQueue.Test => "Test e-postası",
         "Overtime.Collection" => "Fazla mesai çağrısı",
@@ -64,6 +73,12 @@ public partial class EmailQueuePanel
     private Task SelectFilter(MailFilter filter)
     {
         _filter = filter;
+        return LoadAsync(1);
+    }
+
+    private Task SelectSource(MailSource source)
+    {
+        _source = source;
         return LoadAsync(1);
     }
 
@@ -86,7 +101,7 @@ public partial class EmailQueuePanel
     {
         if (!CanRefresh) return;
         var previous = _list;
-        var result = await Queue.ListAsync(_filter, _search, Page, ct);
+        var result = await Queue.ListAsync(_filter, _search, Page, _source, ct);
         // User input or a manual load during the query takes precedence over the timer.
         if (ct.IsCancellationRequested || !CanRefresh || !ReferenceEquals(previous, _list)) return;
         Apply(result);
@@ -99,7 +114,7 @@ public partial class EmailQueuePanel
         _busy = true;
         _selected.Clear();
         _message = null;
-        try { Apply(await Queue.ListAsync(_filter, _search, page)); }
+        try { Apply(await Queue.ListAsync(_filter, _search, page, _source)); }
         finally { _busy = false; }
     }
 
@@ -167,10 +182,11 @@ public partial class EmailQueuePanel
             _testRecipient = _testError = null;
             _selected.Clear();
             _filter = MailFilter.All;
-            _input = _search = $"#{result.Value}";
+            _source = MailSource.All;
+            _input = _search = "";
             _warning = false;
             _message = $"Test e-postası {recipient.Trim()} adresi için kuyruğa alındı. Kayıt #{result.Value}.";
-            Apply(await Queue.ListAsync(_filter, _search, 1));
+            Apply(await Queue.ListAsync(_filter, _search, 1, _source));
         }
         finally { _busy = false; }
     }
@@ -187,7 +203,7 @@ public partial class EmailQueuePanel
             _message = result.IsSuccess ? $"{selection.Length} e-posta yeniden kuyruğa alındı." : result.Error.Message;
             _confirm.Clear();
             _selected.Clear();
-            Apply(await Queue.ListAsync(_filter, _search, Page));
+            Apply(await Queue.ListAsync(_filter, _search, Page, _source));
         }
         finally { _busy = false; }
     }

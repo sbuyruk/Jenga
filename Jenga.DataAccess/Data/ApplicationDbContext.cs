@@ -152,6 +152,10 @@ namespace Jenga.DataAccess.Data
         {
             var mail = modelBuilder.Entity<QueuedEmail>();
             mail.HasQueryFilter(x => x.SourceApp == QueuedEmail.Source && x.MessageKind == QueuedEmail.Kind);
+            // Required for JENGA producers, but legacy PortalApps meetings leave these columns NULL.
+            mail.Property(x => x.Topic).IsRequired(false);
+            mail.Property(x => x.Subject).IsRequired(false);
+            mail.Property(x => x.Recipient).IsRequired(false);
             mail.Property(x => x.SourceApp).IsUnicode(false);
             mail.Property(x => x.MessageKind).IsUnicode(false);
             mail.Property(x => x.Status).HasConversion<string>().HasMaxLength(16).IsUnicode(false);

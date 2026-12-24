@@ -464,11 +464,65 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         db.EmailDeliveries.Add(new() { OutboxId = sent.Id, Recipient = sent.Recipient, SentUtc = DateTime.UtcNow });
         await db.SaveChangesAsync();
         var admin = QueueAdmin();
-        Assert.False(Assert.Single(Success(await admin.ListAsync(MailFilter.All, "", 1)).Rows).CanRetry);
+        var rows = Success(await admin.ListAsync(MailFilter.All, "", 1)).Rows;
+        Assert.Equal(2, rows.Count);
+        Assert.Contains(rows, x => x.Id == other.Id && x.SourceApp == "PortalApps");
+        Assert.DoesNotContain(rows, x => x.Id == meeting.Id);
+        Assert.All(rows, row => Assert.False(row.CanRetry));
         foreach (var row in new[] { other, meeting, sent })
             Assert.True((await admin.RetryAsync([new(row.Id, row.UpdatedUtc)])).IsFailure);
         Assert.Equal(0, await EmailQueue.CancelBatchAsync(db, EmailQueue.Collection, 10));
         Assert.Equal(3, await db.EmailQueue.IgnoreQueryFilters().CountAsync(x => x.Status == EmailStatus.Failed));
+    }
+
+    [Fact]
+    public async Task SharedQueueScopesSearchCountsAndRetriesWithoutExposingMeetingPayloads()
+    {
+        await Reset();
+        await using var db = database.CreateDbContext();
+        var jenga = EmailQueue.Enqueue(db, EmailQueue.Test, "admin@example.org", "Test", "Body");
+        var meeting = new QueuedEmail
+        {
+            SourceApp = "PortalApps", MessageKind = "Meeting", MeetingId = 98412,
+            Recipient = null!, Topic = null!, Subject = null!, HtmlBody = "<private>secret</private>",
+            Status = EmailStatus.Failed, LastError = "SMTP 550", Attempts = 8,
+            CreatedUtc = DateTime.UtcNow, UpdatedUtc = DateTime.UtcNow, AvailableUtc = DateTime.UtcNow
+        };
+        db.EmailQueue.Add(meeting);
+        var html = EmailQueue.Enqueue(db, "NBYS.FTK", "ftk@example.org", "FTK", "Body");
+        html.SourceApp = "PortalApps";
+        html.Status = EmailStatus.Sent;
+        var calendar = EmailQueue.Enqueue(db, "MTS.Activity", "mts@example.org", "Faaliyet", "Body");
+        calendar.SourceApp = "PortalApps";
+        calendar.MessageKind = "CalendarEmail";
+        calendar.Status = EmailStatus.Failed;
+        var unknown = EmailQueue.Enqueue(db, "Hidden", "hidden@example.org", "Other", "Body");
+        unknown.SourceApp = "Other";
+        await db.SaveChangesAsync();
+        foreach (var address in new[] { "first@example.org", "second@example.org" })
+            db.EmailDeliveries.Add(new() { OutboxId = meeting.Id, Recipient = address, SentUtc = DateTime.UtcNow });
+        await db.SaveChangesAsync();
+
+        var admin = QueueAdmin();
+        var all = Success(await admin.ListAsync(MailFilter.All, null, 1));
+        Assert.Equal((4, 1, 2, 1), (all.Rows.Count, all.Sent, all.Failed, all.Waiting));
+        var portal = Success(await admin.ListAsync(MailFilter.Failed, null, 1, MailSource.PortalApps));
+        Assert.Equal((2, 1, 0), (portal.Rows.Count, portal.Sent, portal.Waiting));
+        Assert.All(portal.Rows, row => Assert.False(row.CanRetry));
+        var row = Assert.Single(portal.Rows, x => x.MessageKind == "Meeting");
+        Assert.Equal(98412, row.MeetingId);
+        Assert.Equal(2, row.DeliveryCount);
+        Assert.Equal("SMTP 550", row.LastError);
+        Assert.DoesNotContain("secret", row.ToString());
+        foreach (var term in new[] { "98412", "second@example.org" })
+            Assert.Equal(meeting.Id, Assert.Single(Success(await admin.ListAsync(MailFilter.All, term, 1)).Rows).Id);
+        Assert.Equal(html.Id, Assert.Single(Success(await admin.ListAsync(MailFilter.All, "FTK", 1, MailSource.PortalApps)).Rows).Id);
+        Assert.Equal(jenga.Id, Assert.Single(Success(await admin.ListAsync(MailFilter.All, null, 1, MailSource.Jenga)).Rows).Id);
+        Assert.True((await admin.ListAsync(MailFilter.All, null, 1, (MailSource)999)).IsFailure);
+        Assert.True((await QueueAdmin(false, false).ListAsync(MailFilter.All, null, 1, MailSource.PortalApps)).IsFailure);
+        foreach (var item in portal.Rows)
+            Assert.True((await admin.RetryAsync([new(item.Id, item.UpdatedUtc)])).IsFailure);
+        Assert.Equal(jenga.Id, (await db.EmailQueue.SingleAsync()).Id);
     }
 
     [Fact]

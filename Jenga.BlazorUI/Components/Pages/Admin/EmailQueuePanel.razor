@@ -7,7 +7,7 @@
         <header class="d-flex gap-3 align-items-center justify-content-between flex-wrap mb-3">
             <div>
                 <h3 class="mb-1" id="queue-title">E-posta Kuyruğu</h3>
-                <div class="small text-body-secondary">JENGA e-postalarını SharePoint gönderir. Gönderildi durumu SMTP sunucusunun kabulünü gösterir.</div>
+                <div class="small text-body-secondary">JENGA ve PortalApps ortak kuyruğu. Gönderildi durumu SMTP sunucusunun kabulünü gösterir.</div>
             </div>
             <div class="d-flex flex-wrap align-items-center gap-2">
                 @if (_list is not null)
@@ -35,6 +35,23 @@
         @if (_list is { } list)
         {
             <ListAutoRefresh Refresh="RefreshAsync" />
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                <span class="small fw-semibold" id="queue-source">Kaynak uygulama</span>
+                <div class="btn-group btn-group-sm" role="group" aria-labelledby="queue-source">
+                    @foreach (var source in Enum.GetValues<MailSource>())
+                    {
+                        <button type="button" class="btn btn-outline-primary @(_source == source ? "active" : "")"
+                                aria-pressed="@((_source == source).ToString().ToLowerInvariant())" disabled="@_busy"
+                                @onclick="() => SelectSource(source)">
+                            @(source switch { MailSource.Jenga => "JENGA", MailSource.PortalApps => "PortalApps", _ => "Tümü" })
+                        </button>
+                    }
+                </div>
+                @if (_source != MailSource.Jenga)
+                {
+                    <span class="small text-body-secondary">PortalApps kayıtları yalnızca görüntülenebilir.</span>
+                }
+            </div>
             <nav class="queue-filters" aria-label="E-posta durumları">
                 @foreach (var (filter, title, icon, color) in Filters)
                 {
@@ -49,13 +66,13 @@
             <div class="queue-box">
                 <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between p-3">
                     <form class="input-group queue-search" @onsubmit="SearchAsync" @onsubmit:preventDefault>
-                        <input type="search" class="form-control" disabled="@_busy" aria-label="Alıcı, konu veya kuyruk numarası"
-                               placeholder="Alıcı, konu veya kuyruk no" maxlength="200" @bind="_input" @bind:event="oninput" />
+                        <input type="search" class="form-control" disabled="@_busy" aria-label="Alıcı, konu, kuyruk veya toplantı numarası"
+                               placeholder="Alıcı, konu, kuyruk veya toplantı no" maxlength="200" @bind="_input" @bind:event="oninput" />
                         @if (_search.Length > 0)
                         { <button type="button" class="btn btn-outline-secondary" disabled="@_busy" @onclick="ClearSearch">Temizle</button> }
                         <button type="submit" class="btn btn-primary" disabled="@_busy"><i class="bi bi-search me-1"></i>Ara</button>
                     </form>
-                    @if (list.CanManage && _filter == MailFilter.Failed)
+                    @if (list.CanManage && _source != MailSource.PortalApps && _filter == MailFilter.Failed)
                     {
                         <button type="button" class="btn btn-primary" disabled="@(_busy || _selected.Count == 0)"
                                 @onclick="() => ShowConfirmation(list.Rows.Where(x => _selected.Contains(x.Id)))">
@@ -74,8 +91,8 @@
                 }
                 else
                 {
-                    var selectable = list.CanManage && _filter == MailFilter.Failed;
-                    var actions = list.CanManage && _filter is MailFilter.All or MailFilter.Failed;
+                    var selectable = list.CanManage && _source != MailSource.PortalApps && _filter == MailFilter.Failed;
+                    var actions = list.CanManage && _source != MailSource.PortalApps && _filter is MailFilter.All or MailFilter.Failed;
                     <div class="table-responsive">
                         <table class="table table-hover align-middle mb-0">
                             <thead class="table-light">
@@ -87,6 +104,7 @@
                                         checked="@(_selected.Count > 0 && list.Rows.Where(x => x.CanRetry).All(x => _selected.Contains(x.Id)))"
                                         @onchange="TogglePage" /></th>
                                 }
+                                <th scope="col">Kaynak</th>
                                 <th scope="col">Konu ve alıcı</th>
                                 <th scope="col">Durum</th>
                                 <th scope="col" class="text-center">Deneme</th>
@@ -105,10 +123,22 @@
                                             aria-label="@($"E-posta {row.Id} seç")" checked="@_selected.Contains(row.Id)"
                                             @onchange="e => Toggle(row.Id, e.Value is true)" /></td>
                                     }
+                                    <td>
+                                        <span class="fw-semibold">@row.SourceApp</span>
+                                        <div class="small text-body-secondary">#@row.Id</div>
+                                    </td>
                                     <td class="mail-subject">
-                                        <div class="small text-body-secondary mb-1">#@row.Id · @Source(row.Topic)</div>
-                                        <div class="fw-semibold text-break">@row.Subject</div>
-                                        <div class="text-body-secondary text-break">@row.Recipient</div>
+                                        <div class="small text-body-secondary mb-1">@NotificationType(row)</div>
+                                        @if (row.MessageKind == QueuedEmail.MeetingKind)
+                                        {
+                                            <div class="fw-semibold">Toplantı #@row.MeetingId</div>
+                                            <div class="text-body-secondary">@(row.DeliveryCount == 0 ? "Henüz teslim kaydı yok" : $"{row.DeliveryCount} alıcı için teslim kaydı")</div>
+                                        }
+                                        else
+                                        {
+                                            <div class="fw-semibold text-break">@row.Subject</div>
+                                            <div class="text-body-secondary text-break">@row.Recipient</div>
+                                        }
                                         @if (row.Status == EmailStatus.Failed ||
                                              (row.Status is EmailStatus.Pending or EmailStatus.Processing && row.LastError is not null))
                                         {
@@ -123,7 +153,7 @@
                                         <span class="badge rounded-pill text-@color-emphasis bg-@color-subtle">@label</span>
                                         @if (row.Status == EmailStatus.Pending && row.Attempts > 0)
                                         { <div class="small mt-1 text-body-secondary">Sonraki deneme<br />@Time(row.AvailableUtc)</div> }
-                                        @if (row.Status == EmailStatus.Failed && !row.CanRetry)
+                                        @if (row.Status == EmailStatus.Failed && !row.CanRetry && row.SourceApp == QueuedEmail.Source)
                                         { <div class="small mt-1 text-body-secondary">Bu kayıt tekrar gönderime uygun değil.</div> }
                                     </td>
                                     <td class="text-center text-nowrap">@row.Attempts / @QueuedEmail.MaxAttempts</td>
@@ -145,7 +175,7 @@
                         </table>
                     </div>
                     <footer class="d-flex flex-wrap gap-2 justify-content-between align-items-center p-3 border-top">
-                        <span class="small text-body-secondary">@list.Count(_filter) e-posta · Sayfa @Page / @list.Pages(_filter)</span>
+                        <span class="small text-body-secondary">@list.Count(_filter) kayıt · Sayfa @Page / @list.Pages(_filter)</span>
                         <div class="btn-group">
                             <button class="btn btn-sm btn-outline-secondary" disabled="@(_busy || Page <= 1)" @onclick="() => LoadAsync(Page - 1)">Önceki</button>
                             <button class="btn btn-sm btn-outline-secondary" disabled="@(_busy || Page >= list.Pages(_filter))" @onclick="() => LoadAsync(Page + 1)">Sonraki</button>

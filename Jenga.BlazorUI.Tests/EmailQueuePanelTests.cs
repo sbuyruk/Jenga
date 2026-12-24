@@ -20,12 +20,20 @@ public sealed class EmailQueuePanelTests
         public List<string> Tests { get; } = [];
         public TestMailProfile? Profile { get; set; }
         public MailFilter Filter { get; private set; }
+        public MailSource Source { get; private set; }
         public string? Search { get; private set; }
-        public Task<Result<MailList>> ListAsync(MailFilter filter, string? search, int page, CancellationToken ct = default)
+        public Task<Result<MailList>> ListAsync(MailFilter filter, string? search, int page, MailSource source = MailSource.All, CancellationToken ct = default)
         {
+            Source = source;
             Filter = filter;
             Search = search;
             var time = new DateTime(2026, 12, 23, 8, 15, 0, DateTimeKind.Utc);
+            if (source == MailSource.PortalApps)
+            {
+                MailRow meeting = new(77, "", "", "", EmailStatus.Failed, 8, time, time, time, false,
+                    "SMTP 451 · Bağlantı hatası", "PortalApps", "Meeting", 175, 2);
+                return Task.FromResult(Result.Success(new MailList([meeting], 0, 0, 1, 0, 1, manage, Profile)));
+            }
             MailRow Row(int id, EmailStatus status, bool retry = false) =>
                 new(id, "General", $"user{id}@example.org", $"Test <{id}>", status, 8, time, time, time, retry,
                     id switch { 1 => "SMTP 550 · Alıcı reddedildi.", 5 => "Bağlantı zaman aşımına uğradı.", _ => null });
@@ -96,6 +104,15 @@ public sealed class EmailQueuePanelTests
             Assert.Contains("Test &lt;1&gt;", root.ToHtmlString());
             Assert.Contains("tekrar gönderime uygun değil", Html());
             Assert.DoesNotContain("Test E-postası Gönder", Html());
+            Assert.Equal(MailSource.All, queue.Source);
+            Assert.Contains("Kaynak uygulama", Html());
+            await Call("SelectSource", MailSource.PortalApps);
+            Assert.Equal(MailSource.PortalApps, queue.Source);
+            Assert.Contains("Toplantı #175", Html());
+            Assert.Contains("2 alıcı için teslim kaydı", Html());
+            Assert.Contains("SMTP 451 · Bağlantı hatası", Html());
+            Assert.DoesNotContain("Tekrar gönder", Html());
+            await Call("SelectSource", MailSource.Jenga);
             await Call("ShowTest");
             await Call("ConfirmTestAsync");
             Assert.Empty(queue.Tests);
@@ -147,7 +164,9 @@ public sealed class EmailQueuePanelTests
             await Call("ConfirmTestAsync");
             await Call("ConfirmTestAsync");
             Assert.Equal("other@example.org", Assert.Single(queue.Tests));
-            Assert.Equal("#42", queue.Search);
+            Assert.Equal("", queue.Search);
+            Assert.Equal(MailSource.All, queue.Source);
+            Assert.DoesNotContain("value=\"#42\"", Html());
             Assert.Equal(MailFilter.All, queue.Filter);
             Assert.Contains("Kayıt #42", Html());
             Assert.DoesNotContain("Onayla ve kuyruğa al", Html());

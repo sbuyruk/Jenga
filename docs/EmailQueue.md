@@ -13,7 +13,11 @@ JENGA fazla mesai, izin ve görev bildirimlerini alıcı başına bir satır ola
 
 ## Takip ve tekrar gönderme
 
-`/admin/email-queue` ekranı yalnızca `SourceApp=JENGA` ve `MessageKind=HtmlEmail` olan kayıtları gösterir. Görüntüleme için `Admin/View`, tekrar gönderme için `Admin/Manage` gerekir. Ekranda e-posta gövdesi gösterilmez. Zamanlar veritabanında UTC olarak tutulur.
+`/admin/email-queue` ekranı **Tümü** seçili olarak açılır. **Kaynak uygulama** bölümünden **JENGA** veya **PortalApps** seçilebilir. Durum sayaçları, arama ve sayfalama seçilen kaynağa göre güncellenir. Görüntüleme için `Admin/View`, JENGA kayıtlarını yeniden kuyruğa almak için `Admin/Manage` gerekir. PortalApps kayıtları yalnızca görüntülenebilir. Zamanlar veritabanında UTC olarak tutulur ve ekranda Türkiye saatiyle gösterilir.
+
+JENGA için `HtmlEmail`, PortalApps için `Meeting`, `HtmlEmail` ve `CalendarEmail` kayıtları desteklenir. Bir toplantıda çok sayıda alıcı olabilir. Liste her toplantı bildirimini bir kuyruk kaydı olarak sayar ve toplantı numarasıyla birlikte teslimi kaydedilen alıcı sayısını gösterir. Başarısız bir toplantı bildiriminde bazı alıcılara teslim gerçekleşmiş olabilir. Toplantı numarasıyla veya teslim kaydındaki alıcı adresiyle arama yapılabilir. E-posta gövdesi, toplantı XML’i ve gönderim planı gösterilmez.
+
+Doğrudan SMTP ile gönderilen iletiler kuyrukta kayıt oluşturmaz. [PortalApps üreticilerini ortak kuyruğa taşıma promptu](PortalApps-SMTP-Ortak-Kuyruk-Prompt.md) uygulandıktan sonra bu modüllerin yeni bildirimleri de PortalApps filtresinde görünür. Geçmiş SMTP gönderimleri geriye dönük eklenmez.
 
 - **Bekleyen** grubunda sıradaki, işlenmekte olan ve ilk gönderimin sonucunu bekleyen iletiler yer alır.
 - **Gönderilen** durumu SMTP sunucusunun kabulünü gösterir. Alıcının iletiyi okuduğu anlamına gelmez.
@@ -25,7 +29,7 @@ JENGA fazla mesai, izin ve görev bildirimlerini alıcı başına bir satır ola
 1. **Yetkilendirme → E-posta Kuyruğu** ekranında **Test E-postası Gönder** düğmesini seçin. Test gönderimi ve başarısız testleri tekrarlama için **Sistem Yöneticisi** rolü ve `Admin/Manage` yetkisi gerekir.
 2. JENGA, oturumdaki personelin geçerli internet e-posta adresini, yoksa intranet adresini getirir. Adres bulunamazsa alan boş açılır. Tek bir adres girin ve önizlemeyi kontrol edin. Kayıtlı adresinizde adınız ve soyadınız, farklı bir adreste genel bir selamlama kullanılır.
 3. **Onayla ve kuyruğa al** düğmesine basın. **Vazgeç** seçeneği kayıt oluşturmaz. İleti, diğer bildirimlerle aynı SharePoint görevi tarafından işlenir.
-4. Ekran yeni kayıt numarasına göre filtrelenir. **Yenile** ile durumu ve varsa hata açıklamasını inceleyin. İletinin ulaştığını alıcının posta kutusundan doğrulayın. Tüm kayıtları tekrar görmek için **Temizle** düğmesini kullanın.
+4. Ekran aramayı temizler ve tüm kaynaklarla durumları gösteren ilk sayfaya döner. Test iletisinin kayıt numarası onay mesajında yer alır. Gerekirse bu numarayla arayın. **Yenile** ile durumu ve varsa hata açıklamasını inceleyin. İletinin ulaştığını alıcının posta kutusundan doğrulayın.
 
 ## Yeni bildirim ekleme
 
