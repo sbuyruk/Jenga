@@ -1,0 +1,39 @@
+@using Jenga.Models.IKYS
+@inject NavigationManager Navigation
+
+@if (Period.DelegatedReportPeople.Count == 0)
+{
+    <span class="text-muted">Bu dönemde yetkili olduğunuz personelin mesai kaydı bulunmuyor.</span>
+}
+else
+{
+    <div class="w-100" style="max-width: 24rem;">
+        <label class="form-label" for="ot-report-person-@Period.Id">Çizelgesi görüntülenecek personel</label>
+        <select id="ot-report-person-@Period.Id" class="form-select form-select-sm" @bind="_personelId" disabled="@IsBusy">
+            <option value="0">Personel seçin</option>
+            @foreach (var person in Period.DelegatedReportPeople)
+            {
+                <option value="@person.Id">@person.FullName</option>
+            }
+        </select>
+    </div>
+    <button class="btn btn-sm btn-outline-primary" disabled="@(IsBusy || !HasSelection)" @onclick="OpenReport">Çizelgeyi Görüntüle / Yazdır</button>
+}
+
+@code {
+    [Parameter, EditorRequired] public OvertimePeriod Period { get; set; } = new();
+    [Parameter] public bool IsBusy { get; set; }
+    private int _personelId;
+    private bool HasSelection => Period.DelegatedReportPeople.Any(p => p.Id == _personelId);
+
+    protected override void OnParametersSet()
+    {
+        if (!HasSelection) _personelId = 0;
+    }
+
+    private void OpenReport()
+    {
+        if (IsBusy || !HasSelection) return;
+        Navigation.NavigateTo($"/ikys/overtime/report/{Period.Id}?personelId={_personelId}&returnTo=delegated");
+    }
+}

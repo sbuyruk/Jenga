@@ -1,7 +1,9 @@
 using System.Net;
 using System.Reflection;
 using System.Text.RegularExpressions;
+using Jenga.BlazorUI.Components.IKYS;
 using Jenga.BlazorUI.Components.Pages.IKYS;
+using Jenga.BlazorUI.Services.Common;
 using Jenga.BlazorUI.Services.Common.Toast;
 using Jenga.DataAccess.Services.IKYS;
 using Jenga.Models.Enums;
@@ -17,6 +19,79 @@ namespace Jenga.BlazorUI.Tests;
 
 public sealed class OvertimeReportTests
 {
+    [Fact]
+    public async Task DelegatedDeleteIsOnlyOfferedForUnissuedDraftsAndConfirmsPersonAndDate()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton<IJSRuntime, TestJs>();
+        services.AddSingleton<IToastService, ToastService>();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new TestRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var page = new OvertimePage();
+            var draft = new OvertimeEntry { Id = 1, PersonelId = 7, FullName = "Ali Test", WorkDate = new(2026, 12, 15) };
+            var workspace = new OvertimeWorkspace
+            {
+                DelegatedPeople = [new(7, draft.FullName, "", 1)],
+                Entries = [draft, new() { Id = 2, Status = OvertimeEntryStatus.Pending }, new() { Id = 3, PeriodId = 1 }]
+            };
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(OvertimePage).GetField("_workspace", flags)!.SetValue(page, workspace);
+            typeof(OvertimePage).GetField("_scope", flags)!.SetValue(page, "delegated");
+            typeof(OvertimePage).GetField("_busy", flags)!.SetValue(page, false);
+            var modal = new ModalService();
+            ModalRequest? confirmation = null;
+            modal.OnShow += request => { confirmation = request; return Task.CompletedTask; };
+            typeof(OvertimePage).GetProperty("ModalService", flags)!.SetValue(page, modal);
+            var root = renderer.BeginRenderingComponent(page, ParameterView.Empty);
+            await root.QuiescenceTask;
+            Assert.Single(Regex.Matches(root.ToHtmlString(), ">Sil</button>"));
+            await (Task)typeof(OvertimePage).GetMethod("DeleteDraft", flags)!.Invoke(page, [draft])!;
+            Assert.NotNull(confirmation);
+            Assert.Contains(draft.FullName, confirmation.Message);
+            Assert.Contains("15.12.2026", confirmation.Message);
+            Assert.True(confirmation.OnDeleteConfirmed.HasDelegate);
+        });
+    }
+
+    [Fact]
+    public async Task DelegatedPickerClearsASelectionWhenThePersonNoLongerHasEntries()
+    {
+        await using var provider = new ServiceCollection().AddLogging().BuildServiceProvider();
+        await using var renderer = new TestRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var picker = new OvertimeDelegatedReportPicker();
+            var period = new OvertimePeriod { Id = 42, DelegatedReportPeople = [new(7, "Ali Test", "", 1)] };
+            var parameters = ParameterView.FromDictionary(new Dictionary<string, object?>
+            {
+                [nameof(OvertimeDelegatedReportPicker.Period)] = period
+            });
+            var root = renderer.BeginRenderingComponent(picker, parameters);
+            await root.QuiescenceTask;
+            string Html() => WebUtility.HtmlDecode(root.ToHtmlString());
+            Assert.Contains("id=\"ot-report-person-42\"", Html());
+            Assert.Contains("Ali Test", Html());
+            Assert.Matches("<button[^>]*disabled", Html());
+
+            typeof(OvertimeDelegatedReportPicker).GetField("_personelId", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(picker, 7);
+            await picker.SetParametersAsync(parameters);
+            Assert.DoesNotMatch("<button[^>]*disabled", Html());
+            period.DelegatedReportPeople = [new(8, "Ayşe Test", "", 2)];
+            await picker.SetParametersAsync(parameters);
+            Assert.DoesNotContain("Ali Test", Html());
+            Assert.Contains("Ayşe Test", Html());
+            Assert.Matches("<button[^>]*disabled", Html());
+
+            period.DelegatedReportPeople.Clear();
+            await picker.SetParametersAsync(parameters);
+            Assert.DoesNotContain("<select", Html());
+            Assert.DoesNotContain("<button", Html());
+            Assert.Contains("mesai kaydı bulunmuyor", Html());
+        });
+    }
+
     [Fact]
     public async Task HrCollectionPreviewShowsActualCountsAndCancellationGuards()
     {

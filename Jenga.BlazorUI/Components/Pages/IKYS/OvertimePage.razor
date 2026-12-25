@@ -56,7 +56,7 @@
         @if (_scope is "mine" or "delegated")
         {
             <OvertimeEntryTable Entries="_workspace.Entries" GroupByMonth="false" IsBusy="_busy" OnEdit="EditEntry" OnWithdraw="Withdraw" OnHistory="ShowHistory"
-                                OnDelete="@(_scope == "mine" ? EventCallback.Factory.Create<OvertimeEntry>(this, DeleteDraft) : default)" />
+                                OnDelete="DeleteDraft" />
         }
         else if (_scope == "hr")
         {
@@ -69,19 +69,6 @@
 
 
         <h5 class="mt-4">Dönemler ve Toplama Çağrıları</h5>
-        @if (_scope == "delegated" && _workspace.Periods.Count > 0)
-        {
-            <div class="mb-3" style="max-width: 24rem;">
-                <label class="form-label" for="ot-report-person">Çizelgesi görüntülenecek personel</label>
-                <select id="ot-report-person" class="form-select" @bind="_reportPersonelId" disabled="@_busy">
-                    <option value="0">Personel seçin</option>
-                    @foreach (var person in _workspace.DelegatedPeople)
-                    {
-                        <option value="@person.Id">@person.FullName</option>
-                    }
-                </select>
-            </div>
-        }
         @if (_workspace.Periods.Count == 0) { <p class="text-muted">Seçilen tarihlerde dönem bulunmuyor.</p> }
         @foreach (var period in _workspace.Periods)
         {
@@ -91,14 +78,14 @@
                 </div>
                 <div class="card-body">
                     <p>@period.StartDate.ToString("dd.MM.yyyy") – @period.EndDate.ToString("dd.MM.yyyy") · Son teslim: @period.DueDate.ToString("dd.MM.yyyy")</p>
-                    <div class="d-flex flex-wrap gap-2 mb-3">
+                    <div class="d-flex flex-wrap align-items-end gap-2 mb-3">
                         @if (_scope != "delegated")
                         {
                             <a class="btn btn-sm btn-outline-primary" href="@($"/ikys/overtime/report/{period.Id}?personelId={_workspace.PersonelId}")">Kendi Çizelgem</a>
                         }
                         else
                         {
-                            <button class="btn btn-sm btn-outline-primary" disabled="@(_busy || !_workspace.DelegatedPeople.Any(x => x.Id == _reportPersonelId))" @onclick="() => OpenDelegatedReport(period.Id)">Çizelgeyi Görüntüle / Yazdır</button>
+                            <OvertimeDelegatedReportPicker Period="period" IsBusy="_busy" />
                         }
                     </div>
                     @if (_scope == "team")
@@ -120,7 +107,6 @@
     [SupplyParameterFromQuery(Name = "scope")] public string? RequestedScope { get; set; }
     [SupplyParameterFromQuery(Name = "date")] public DateTime? RequestedDate { get; set; }
     private OvertimeWorkspace? _workspace;
-    private int _reportPersonelId;
     private string _scope = "mine";
     private DateTime _start = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(-1);
     private DateTime _end = new DateTime(DateTime.Today.Year, DateTime.Today.Month, 1).AddMonths(2).AddDays(-1);
@@ -138,12 +124,6 @@
             await LoadAsync();
             StateHasChanged();
         }
-    }
-
-    private void OpenDelegatedReport(int periodId)
-    {
-        if (_busy || _workspace?.DelegatedPeople.Any(x => x.Id == _reportPersonelId) != true) return;
-        Navigation.NavigateTo($"/ikys/overtime/report/{periodId}?personelId={_reportPersonelId}&returnTo=delegated");
     }
 
     private OvertimeManagerTable? _managerTable;
@@ -181,7 +161,6 @@
             if (result.IsSuccess)
             {
                 _workspace = result.Value;
-                if (!_workspace.DelegatedPeople.Any(p => p.Id == _reportPersonelId)) _reportPersonelId = 0;
                 if (background) StateHasChanged();
             }
             else if (!background) ToastService.ShowError(result.Error.Message, 6000);
@@ -267,11 +246,14 @@
         => Act(() => Overtime.WithdrawAsync(entry.Id, entry.Version), "Kayıt taslağa alındı.");
     private Task DeleteDraft(OvertimeEntry entry)
     {
-        if (_busy || _scope != "mine") return Task.CompletedTask;
+        if (_busy || _scope is not ("mine" or "delegated") || entry.Status != OvertimeEntryStatus.Draft || entry.PeriodId.HasValue)
+            return Task.CompletedTask;
         return ModalService.Show(new ModalRequest
         {
             Title = "Taslak fazla mesai kaydı silinsin mi?",
-            Message = $"{entry.WorkDate:dd.MM.yyyy} tarihli fazla mesai kaydınız kalıcı olarak silinecek.",
+            Message = _scope == "delegated"
+                ? $"{entry.FullName} adına girilen {entry.WorkDate:dd.MM.yyyy} tarihli taslak fazla mesai kaydı kalıcı olarak silinecek."
+                : $"{entry.WorkDate:dd.MM.yyyy} tarihli fazla mesai kaydınız kalıcı olarak silinecek.",
             DialogClass = "modal-dialog-centered",
             OnDeleteConfirmed = EventCallback.Factory.Create(this,
                 () => Act(() => Overtime.DeleteDraftAsync(entry.Id, entry.Version), "Taslak fazla mesai kaydı silindi."))
