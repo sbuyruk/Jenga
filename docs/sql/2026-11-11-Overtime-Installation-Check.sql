@@ -12,8 +12,12 @@ ORDER BY s.name, t.name;
 SELECT required.Tablo,
        CASE WHEN OBJECT_ID(N'dbo.' + required.Tablo, N'U') IS NULL
             THEN N'YOK' ELSE N'VAR' END AS Durum
-FROM (VALUES (N'Personel_Table'), (N'IsBilgileri_Table'),
+FROM (VALUES (N'Personel_Table'), (N'IsBilgileri_Table'), (N'PersonelAlternatifBirim_Table'),
              (N'OvertimePeriod_Table'), (N'OvertimeEntry_Table'), (N'PortalToplantiOutbox_Table'), (N'PortalToplantiDelivery_Table'),
              (N'OvertimeInterval_Table'), (N'OvertimeDelivery_Table'),
              (N'OvertimeSchedule_Table'), (N'OvertimeResult_Table'),
              (N'OvertimeEvent_Table'), (N'OvertimeDelegation_Table')) required(Tablo);
+
+SELECT Tablo, Alan, CASE WHEN COL_LENGTH(N'dbo.' + Tablo, Alan) IS NULL THEN N'YOK' ELSE N'VAR' END AS Durum
+FROM (VALUES (N'OvertimeEntry_Table', N'ApprovalUnitId'), (N'OvertimeEntry_Table', N'ApprovalUnitName'),
+             (N'OvertimeDelivery_Table', N'SignaturesJson')) required(Tablo, Alan);

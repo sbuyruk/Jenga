@@ -31,7 +31,9 @@
                 }
             </HeaderTemplate>
             <RowTemplate Context="entry">
-                <td>@entry.FullName<div class="small text-muted">@entry.UnitName</div></td>
+                <td>@entry.FullName<div class="small text-muted">@entry.UnitName</div>
+                    @if (entry.ApprovalUnitId.HasValue) { <div class="small">Onay birimi: @entry.ApprovalUnitName</div> }
+                </td>
                 <td>@entry.WorkDate.ToString("dd.MM.yyyy")</td>
                 <td>@string.Join(" / ", entry.Intervals.OrderBy(x => x.StartMinute).Select(IntervalText))</td>
                 <td>@OvertimeDisplay.Duration(entry.Intervals.Sum(x => x.EndMinute - x.StartMinute))</td>
@@ -121,7 +123,7 @@
     [Parameter] public EventCallback<OvertimeEntry> OnReject { get; set; }
     [Parameter] public EventCallback<OvertimeEntry> OnCorrection { get; set; }
     [Parameter] public EventCallback<OvertimeEntry> OnHistory { get; set; }
-    private static readonly string[] ExportHeaders = ["Personel", "Sicil", "Birim", "Tarih", "Aralıklar", "Süre", "Çalışma Sebebi", "Durum", "Gerekçe"];
-    private static IReadOnlyList<object?> ExportEntry(OvertimeEntry x) => [x.FullName, x.SicilNo, x.UnitName, x.WorkDate.ToString("dd.MM.yyyy"), string.Join(" / ", x.Intervals.Select(IntervalText)), OvertimeDisplay.Duration(x.Intervals.Sum(i => i.EndMinute - i.StartMinute)), x.Reason, x.Status.Label(), x.ReviewReason];
+    private static readonly string[] ExportHeaders = ["Personel", "Sicil", "Birim", "Onay Birimi", "Tarih", "Aralıklar", "Süre", "Çalışma Sebebi", "Durum", "Gerekçe"];
+    private static IReadOnlyList<object?> ExportEntry(OvertimeEntry x) => [x.FullName, x.SicilNo, x.UnitName, x.ApprovalUnitName ?? x.UnitName, x.WorkDate.ToString("dd.MM.yyyy"), string.Join(" / ", x.Intervals.Select(IntervalText)), OvertimeDisplay.Duration(x.Intervals.Sum(i => i.EndMinute - i.StartMinute)), x.Reason, x.Status.Label(), x.ReviewReason];
     private static string IntervalText(OvertimeInterval x) => $"{OvertimeDisplay.Duration(x.StartMinute)}–{OvertimeDisplay.Duration(x.EndMinute)}";
 }

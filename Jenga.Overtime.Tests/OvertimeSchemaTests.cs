@@ -37,7 +37,8 @@ public sealed class OvertimeSchemaTests
         using var db = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
             .UseSqlServer("Server=unused;Database=unused;Integrated Security=true;TrustServerCertificate=true").Options);
         var script = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Overtime.sql"));
-        foreach (var entity in db.Model.GetEntityTypes().Where(x => x.ClrType.Namespace == typeof(OvertimeEntry).Namespace && x.ClrType.Name.StartsWith("Overtime")))
+        foreach (var entity in db.Model.GetEntityTypes().Where(x => x.ClrType.Namespace == typeof(OvertimeEntry).Namespace &&
+            (x.ClrType.Name.StartsWith("Overtime") || x.ClrType == typeof(AlternativeUnit))))
         {
             var table = entity.GetTableName()!;
             var definition = Regex.Match(script, $@"CREATE TABLE dbo\.{Regex.Escape(table)}\s*\((.*?)\r?\n\);", RegexOptions.Singleline);

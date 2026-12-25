@@ -148,14 +148,17 @@
         else
         {
             @if (_report.Entries.Count == 0) { <section class="ot-sheet"><h4>@_report.Period.Name — Birim Çizelgesi</h4><p>Bu kapsamda onaylı fazla mesai kaydı bulunmamaktadır.</p><p>Belge: @_report.Reference · @_report.Period.StartDate.ToString("dd.MM.yyyy") – @_report.Period.EndDate.ToString("dd.MM.yyyy")</p><div class="ot-signatures"><div>Birim Yöneticisi<br /><br />İmza / Tarih</div><div>İK Teslim<br /><br />İmza / Tarih</div></div></section> }
-            @foreach (var person in _report.Entries.OrderBy(x => x.PersonnelType).ThenBy(x => x.FullName).GroupBy(x => x.PersonelId))
+            @foreach (var person in _report.Entries.OrderBy(x => x.PersonnelType).ThenBy(x => x.FullName).ThenBy(x => x.WorkDate)
+                .GroupBy(x => new { x.PersonelId, x.EffectiveUnitId }))
             {
                 var first = person.First();
-                var signatures = _report.UnitSignatures.GetValueOrDefault(first.UnitId) ?? new OvertimeUnitSignatures();
+                var signatures = _report.UnitSignatures.GetValueOrDefault(first.EffectiveUnitId) ?? new OvertimeUnitSignatures();
                 <section class="ot-sheet">
                     <h4 class="text-center ot-monthly-title">@(first.PersonnelType == PersonelTipi.KadroHarici ? "KADRO HARİCİ PERSONEL AYLIK FAZLA ÇALIŞMA ÇİZELGESİ" : "AYLIK FAZLA ÇALIŞMA ÇİZELGESİ")</h4>
                     <p class="text-center">@_report.Period.Name · @_report.Period.StartDate.ToString("dd.MM.yyyy") – @_report.Period.EndDate.ToString("dd.MM.yyyy")</p>
-                    <p>Adı Soyadı: <strong>@first.FullName</strong><br />Sicil No: @first.SicilNo<br />Birimi: @first.UnitName<br />Görevi / Unvanı: @first.Title</p>
+                    <p>Adı Soyadı: <strong>@first.FullName</strong><br />Sicil No: @first.SicilNo<br />Birimi: @first.UnitName
+                        @if (first.ApprovalUnitId.HasValue) { <span> · Onay birimi: @first.ApprovalUnitName</span> }
+                        <br />Görevi / Unvanı: @first.Title</p>
                     @if (first.PersonnelType == PersonelTipi.KadroHarici) { <p>Kurumu: @first.KadroHariciKurum</p> }
                     <table class="table table-bordered table-sm ot-daily">
                         <colgroup><col class="ot-day-column" /><col class="ot-interval-column" /><col class="ot-duration-column" /><col class="ot-duration-column" /><col class="ot-sign-column" /><col class="ot-reason-column" /></colgroup>

@@ -17,6 +17,9 @@ public sealed class OvertimeEntry : BaseModel
     [MaxLength(200)] public string? KadroHariciKurum { get; set; }
     public int PersonelId { get; set; }
     public int UnitId { get; set; }
+    public int? ApprovalUnitId { get; set; }
+    [MaxLength(200)] public string? ApprovalUnitName { get; set; }
+    [NotMapped] public int EffectiveUnitId => ApprovalUnitId ?? UnitId;
     [Column(TypeName = "date")] public DateTime WorkDate { get; set; }
     [MaxLength(200)] public string FullName { get; set; } = "";
     public int SicilNo { get; set; }
@@ -80,6 +83,7 @@ public sealed class OvertimeDelivery : BaseModel
     public int PeriodId { get; set; }
     public int UnitId { get; set; }
     public int? ManagerId { get; set; }
+    public string? SignaturesJson { get; set; }
     [MaxLength(200)] public string UnitName { get; set; } = "";
     public OvertimeDeliveryStatus Status { get; set; }
     public int Revision { get; set; }
@@ -232,7 +236,9 @@ public static class OvertimeDisplay
     {
         var intervals = snapshot.GetProperty("Intervals").EnumerateArray()
             .Select(x => $"{Duration(x.GetProperty("StartMinute").GetInt32())}–{Duration(x.GetProperty("EndMinute").GetInt32())}");
-        return $"Tarih: {snapshot.GetProperty("WorkDate").GetDateTime():dd.MM.yyyy}\nÇalışma aralıkları: {string.Join(" / ", intervals)}\nÇalışma sebebi: {snapshot.GetProperty("Reason").GetString()}\nBirim: {snapshot.GetProperty("UnitName").GetString()}\nUnvan: {snapshot.GetProperty("Title").GetString()}\nHaftalık çalışma: {Duration(snapshot.GetProperty("NormalWeeklyMinutes").GetInt32())}";
+        var approvalUnit = snapshot.TryGetProperty("ApprovalUnitName", out var name) && name.ValueKind == JsonValueKind.String
+            ? $"\nOnay birimi: {name.GetString()}" : "";
+        return $"Tarih: {snapshot.GetProperty("WorkDate").GetDateTime():dd.MM.yyyy}\nÇalışma aralıkları: {string.Join(" / ", intervals)}\nÇalışma sebebi: {snapshot.GetProperty("Reason").GetString()}\nBirim: {snapshot.GetProperty("UnitName").GetString()}{approvalUnit}\nUnvan: {snapshot.GetProperty("Title").GetString()}\nHaftalık çalışma: {Duration(snapshot.GetProperty("NormalWeeklyMinutes").GetInt32())}";
     }
 
     public static string Duration(int minutes) => $"{minutes / 60}:{minutes % 60:00}";

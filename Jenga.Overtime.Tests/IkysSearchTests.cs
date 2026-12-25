@@ -48,7 +48,7 @@ public sealed class IkysSearchTests
                 BaslangicTarihi TEXT, BitisTarihi TEXT, AmirOnayi INTEGER);
             CREATE TABLE OvertimeEntry_Table (
                 Id INTEGER, PersonelId INTEGER, UnitId INTEGER, FullName TEXT, WorkDate TEXT,
-                Reason TEXT, UnitName TEXT, SicilNo INTEGER);
+                Reason TEXT, UnitName TEXT, SicilNo INTEGER, ApprovalUnitId INTEGER);
             CREATE TABLE OvertimeDelegation_Table (DelegatePersonelId INTEGER, TargetPersonelId INTEGER, IsActive INTEGER);
             INSERT INTO OvertimeDelegation_Table VALUES (6, 2, 1), (6, 7, 0);
             """;
@@ -60,7 +60,7 @@ public sealed class IkysSearchTests
                 INSERT INTO IsBilgileri_Table (Id, PersonelId, BirimId, CalismaDurumu) VALUES ($id, $id, $unit, 1);
                 INSERT INTO IletisimBilgileri_Table VALUES ($id, '123', 'personel@example.test');
                 INSERT INTO GorevOnay_Table VALUES ($id, $id, 'ortak gorev', 'Ankara', $date, $date, 1);
-                INSERT INTO OvertimeEntry_Table VALUES ($id, $id, $unit, $fullName, $date, 'ortak mesai', 'Birim', $sicil);
+                INSERT INTO OvertimeEntry_Table VALUES ($id, $id, $unit, $fullName, $date, 'ortak mesai', 'Birim', $sicil, NULL);
                 """;
             command.Parameters.Clear();
             command.Parameters.AddWithValue("$id", id);

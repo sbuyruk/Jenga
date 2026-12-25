@@ -1,0 +1,185 @@
+@page "/ikys/overtime/assignments"
+@rendermode InteractiveServer
+@using Jenga.BlazorUI.Components.Common
+@using Jenga.DataAccess.Services.IKYS
+@using Jenga.Models.IKYS
+@inject IOvertimeService Overtime
+@inject IToastService ToastService
+
+<PageTitle>Alternatif Amirlik Tanımları</PageTitle>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h3>Alternatif Amirlik Tanımları</h3>
+        <p class="text-muted mb-0">Personelin kadrosunu değiştirmeden fazla mesai onayını ve çizelge imzasını başka bir birime yönlendirin.</p>
+    </div>
+    <div class="d-flex gap-2">
+        <a class="btn btn-outline-secondary" href="/ikys/overtime/hr">İK Dönem İşlemleri</a>
+        <button class="btn btn-outline-secondary" disabled="@_busy" @onclick="LoadAsync">Yenile</button>
+    </div>
+</div>
+@if (_busy && _data is null) { <JengaLoading Message="Tanımlar yükleniyor…" /> }
+@if (_data is not null)
+{
+    <fieldset disabled="@_busy">
+        <section class="card mb-4">
+            <div class="card-header fw-semibold">@(_id == 0 ? "Yeni tanım" : "Tanımı düzenle") · Fazla mesai</div>
+            <div class="card-body">
+                <div class="row g-3">
+                    <div class="col-lg-5">
+                        <label class="form-label" for="assignment-person">Personel</label>
+                        @if (_id == 0)
+                        {
+                            <input class="form-control mb-2" aria-label="Personel ara" placeholder="Ad, soyad veya sicil ile ara" @bind="_search" @bind:event="oninput" @bind:after="ClearPerson" />
+                        }
+                        <select class="form-select" id="assignment-person" disabled="@(_id != 0)" @bind="_person" @bind:after="ClearUnit">
+                            <option value="0">Personel seçin</option>
+                            @foreach (var p in _data.People.Where(p => Matches(p.Name, p.SicilNo, _search)))
+                            {
+                                <option value="@p.Id">@p.Name · @p.SicilNo</option>
+                            }
+                        </select>
+                        @if (Person != null) { <div class="form-text">Kadro birimi · @(Person.UnitName ?? "Tanımsız")</div> }
+                    </div>
+                    <div class="col-lg-7">
+                        <label class="form-label" for="assignment-unit">Onay birimi ve amiri</label>
+                        <select class="form-select" id="assignment-unit" @bind="_unit" disabled="@(Person?.UnitId == null)">
+                            <option value="0">Birim seçin</option>
+                            @foreach (var u in _data.Units.Where(Eligible))
+                            {
+                                <option value="@u.Id">@u.Name · @u.Manager</option>
+                            }
+                        </select>
+                        <div class="form-text">Amir değiştiğinde yeni onaylar birimin güncel amirine gider.</div>
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label" for="assignment-start">Başlangıç</label>
+                        <input class="form-control" type="date" id="assignment-start" @bind="_start" />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label" for="assignment-end">Bitiş (dahil)</label>
+                        <input class="form-control" type="date" id="assignment-end" @bind="_end" />
+                        <div class="form-text">Süresiz ise boş bırakın.</div>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label" for="assignment-note">Açıklama</label>
+                        <input class="form-control" id="assignment-note" maxlength="500" placeholder="Örn. Makam şoförü görevlendirmesi" @bind="_note" />
+                    </div>
+                </div>
+                <p class="small mt-3">Çalışma tarihi esas alınır. Taslak, düzeltme ve onay bekleyen kayıtların birimi güncellenir. Onaylanmış ve reddedilmiş kayıtlar korunur.</p>
+                <button class="btn btn-primary" disabled="@(_unit == 0 || Person?.UnitId == null || _start == default || _end < _start)" @onclick="SaveAsync">
+                    @(_id == 0 ? "Tanımı Kaydet" : "Değişiklikleri Kaydet")
+                </button>
+                <button class="btn btn-outline-secondary ms-2" @onclick="ResetForm">Vazgeç</button>
+                @if (_end < _start) { <span class="text-danger ms-2">Bitiş tarihi başlangıçtan önce olamaz.</span> }
+            </div>
+        </section>
+        <div class="d-flex flex-wrap align-items-center gap-3 mb-2">
+            <h5 class="mb-0">Tanımlar</h5>
+            <input class="form-control w-auto" aria-label="Tanımlarda ara" placeholder="Personel veya sicil ara" @bind="_filter" @bind:event="oninput" />
+            <label><input class="form-check-input me-1" type="checkbox" @bind="_history" /> Geçmişi göster</label>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead><tr><th>Personel</th><th>Kadro birimi</th><th>Onay birimi</th><th>Geçerlilik</th><th>Durum</th><th>İşlem geçmişi</th><th>İşlemler</th></tr></thead>
+                <tbody>
+                @foreach (var row in Rows)
+                {
+                    var a = row.Assignment;
+                    <tr @key="a.Id" class="@(a.Id == _id ? "table-primary" : null)">
+                        <td>@row.Person<div class="small text-muted">@row.SicilNo</div></td>
+                        <td>@row.HomeUnit</td>
+                        <td>@row.Unit<div class="small text-muted text-break">@a.Aciklama</div></td>
+                        <td>@a.StartDate.ToString("dd.MM.yyyy") – @(a.EndDate?.ToString("dd.MM.yyyy") ?? "Süresiz")</td>
+                        <td>@Status(a)</td>
+                        <td class="small">
+                            <div>@a.Olusturan · @a.OlusturmaTarihi?.ToString("dd.MM.yyyy HH:mm")</div>
+                            @if (!a.IsActive) { <div>@a.Degistiren · @a.DegistirmeTarihi?.ToString("dd.MM.yyyy HH:mm")</div> }
+                        </td>
+                        <td>
+                            @if (a.IsActive && _remove == a.Id)
+                            {
+                                <div class="small mb-1">Bu tanım tüm tarihleriyle kaldırılsın mı? Geçmiş günleri korumak için bitiş tarihini düzenleyin.</div>
+                                <button class="btn btn-sm btn-danger" @onclick="() => ApplyAsync(a.Id)">Kaldırmayı Onayla</button>
+                                <button class="btn btn-sm btn-outline-secondary" @onclick="() => _remove = 0">Vazgeç</button>
+                            }
+                            else if (a.IsActive)
+                            {
+                                <button class="btn btn-sm btn-outline-primary" @onclick="() => Edit(a)">Düzenle</button>
+                                <button class="btn btn-sm btn-outline-danger" @onclick="() => _remove = a.Id">Kaldır</button>
+                            }
+                        </td>
+                    </tr>
+                }
+                @if (!Rows.Any()) { <tr><td class="text-muted text-center py-4" colspan="7">Gösterilecek tanım bulunamadı.</td></tr> }
+                </tbody>
+            </table>
+        </div>
+    </fieldset>
+}
+
+@code {
+    private AssignmentAdminData? _data;
+    private bool _busy = true, _history;
+    private int _id, _person, _unit, _remove;
+    private string _search = "", _filter = "", _note = "";
+    private DateTime _start = DateTime.Today;
+    private DateTime? _end;
+    private AssignmentPerson? Person => _data?.People.FirstOrDefault(p => p.Id == _person);
+    private bool Eligible(AssignmentUnit unit) => unit.Id != Person?.UnitId && unit.ManagerId != _person;
+    private static bool Matches(string name, int sicil, string query) =>
+        name.Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase) || sicil.ToString().Contains(query.Trim());
+    private IEnumerable<AssignmentRow> Rows => _data!.Rows.Where(r => Matches(r.Person, r.SicilNo, _filter) &&
+        (_history || r.Assignment.IsActive && !(r.Assignment.EndDate < DateTime.Today)));
+    private string Status(AlternativeUnit a) => !a.IsActive
+        ? (_data!.Rows.Any(r => r.Assignment.PreviousId == a.Id) ? "Değiştirildi" : "Kaldırıldı")
+        : a.EndDate < DateTime.Today ? "Sona erdi" : a.StartDate > DateTime.Today ? "Planlandı" : "Geçerli";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) { await LoadAsync(); StateHasChanged(); }
+    }
+
+    private async Task LoadAsync()
+    {
+        _busy = true;
+        try
+        {
+            var result = await Overtime.GetAssignmentsAsync();
+            if (!result.IsSuccess) { _data = null; ToastService.ShowError(result.Error.Message, 6000); return; }
+            _data = result.Value;
+            ResetForm();
+        }
+        finally { _busy = false; }
+    }
+
+    private void ClearPerson() { _person = 0; ClearUnit(); }
+    private void ClearUnit() => _unit = 0;
+    private void ResetForm() => Edit(new AlternativeUnit { StartDate = DateTime.Today });
+    private void Edit(AlternativeUnit a)
+    {
+        _search = "";
+        _remove = 0;
+        _id = a.Id;
+        _person = a.PersonelId;
+        _unit = _data!.Units.Any(u => u.Id == a.UnitId && Eligible(u)) ? a.UnitId : 0;
+        _start = a.StartDate;
+        _end = a.EndDate;
+        _note = a.Aciklama ?? "";
+    }
+    private Task SaveAsync() => ApplyAsync(null);
+    private async Task ApplyAsync(int? remove)
+    {
+        if (_busy) return;
+        _busy = true;
+        try
+        {
+            var result = remove.HasValue ? await Overtime.RemoveAssignmentAsync(remove.Value)
+                : await Overtime.SaveAssignmentAsync(new(_id, _person, _unit, _start, _end, _note));
+            if (!result.IsSuccess) { ToastService.ShowError(result.Error.Message, 6000); return; }
+            var message = remove.HasValue ? "Tanım kaldırıldı." : "Tanım kaydedildi.";
+            ToastService.ShowSuccess($"{message} Onay birimi değişen mesai kaydı sayısı: {result.Value}");
+            await LoadAsync();
+        }
+        finally { _busy = false; }
+    }
+}

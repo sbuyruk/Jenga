@@ -14,7 +14,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Jenga.DataAccess.Services.IKYS;
 
-public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> factory,
+public sealed partial class OvertimeService(IDbContextFactory<ApplicationDbContext> factory,
     IServiceAuthorizationContext authorization, ILogService log) : IOvertimeService
 {
     private const string SentToManagerAction = "Yöneticiye gönderildi";
@@ -140,7 +140,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             string body;
             if (entry.Status == OvertimeEntryStatus.Pending)
             {
-                var unit = organization.SingleOrDefault(x => x.Id == entry.UnitId);
+                var unit = organization.SingleOrDefault(x => x.Id == entry.EffectiveUnitId);
                 recipientId = unit is not null && unit.AmirId == entry.PersonelId
                     ? SuperiorManager(unit, organization) : unit?.AmirId;
                 subject = "Fazla mesai kaydı onayınızı bekliyor";
@@ -195,8 +195,12 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
 
     private static IQueryable<OvertimeEntry> Reviewable(ApplicationDbContext db, Actor actor)
         => db.OvertimeEntries.Where(x => x.PersonelId != actor.Id &&
-            (actor.ManagedUnits.Contains(x.UnitId) || (actor.EscalatedUnits.Contains(x.UnitId) &&
-                db.BirimTanim_Table.Any(u => u.Id == x.UnitId && u.AmirId == x.PersonelId))));
+            (actor.ManagedUnits.Contains(x.ApprovalUnitId ?? x.UnitId) || (actor.EscalatedUnits.Contains(x.ApprovalUnitId ?? x.UnitId) &&
+                db.BirimTanim_Table.Any(u => u.Id == (x.ApprovalUnitId ?? x.UnitId) && u.AmirId == x.PersonelId))));
+
+    private static IQueryable<OvertimeDelivery> ManagedDeliveries(IQueryable<OvertimeDelivery> deliveries, Actor actor)
+        => deliveries.Where(d => d.Status == OvertimeDeliveryStatus.Requested
+            ? actor.ManagedUnits.Contains(d.UnitId) : d.ManagerId == actor.Id);
 
     private static IQueryable<int> WorkingPersonIds(ApplicationDbContext db)
         => db.IsBilgileri_Table.Where(x => x.CalismaDurumu == CalismaDurumu.Calisiyor).Select(x => x.PersonelId).Distinct();
@@ -340,22 +344,26 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             if (scope == "delegated") entries = entries.Where(x => DelegatedPersonIds(db, actor).Contains(x.PersonelId));
             if (scope == "team") entries = entries.Where(x => Reviewable(db, actor).Select(e => e.Id).Contains(x.Id));
             var deliveries = db.OvertimeDeliveries.AsNoTracking();
-            if (scope != "hr") deliveries = deliveries.Where(x => x.ManagerId == actor.Id);
+            if (scope != "hr") deliveries = ManagedDeliveries(deliveries, actor);
+            var periodsInRange = ActivePeriods(db).Where(p => p.EndDate >= start.Date && p.StartDate <= end.Date);
+            var periodEntries = from period in periodsInRange
+                from e in db.OvertimeEntries
+                where e.WorkDate >= period.StartDate && e.WorkDate <= period.EndDate
+                select new { PeriodId = period.Id, UnitId = e.ApprovalUnitId ?? e.UnitId, Status = (OvertimeEntryStatus?)e.Status };
             var deliveryRows = await (from delivery in deliveries
-                join period in ActivePeriods(db) on delivery.PeriodId equals period.Id
-                where period.EndDate >= start.Date && period.StartDate <= end.Date
-                from entry in db.OvertimeEntries.Where(e => e.UnitId == delivery.UnitId &&
-                    e.WorkDate >= period.StartDate && e.WorkDate <= period.EndDate).DefaultIfEmpty()
+                where periodsInRange.Any(p => p.Id == delivery.PeriodId)
+                join e in periodEntries on new { delivery.PeriodId, delivery.UnitId } equals new { e.PeriodId, e.UnitId } into matches
+                from entry in matches.DefaultIfEmpty()
                 group entry by delivery into unit
                 orderby unit.Key.UnitName
                 select new
                 {
                     Delivery = unit.Key,
-                    Draft = unit.Count(e => e != null && e.Status == OvertimeEntryStatus.Draft),
-                    Pending = unit.Count(e => e != null && e.Status == OvertimeEntryStatus.Pending),
-                    Correction = unit.Count(e => e != null && e.Status == OvertimeEntryStatus.Correction),
-                    Rejected = unit.Count(e => e != null && e.Status == OvertimeEntryStatus.Rejected),
-                    Approved = unit.Count(e => e != null && e.Status == OvertimeEntryStatus.Approved)
+                    Draft = unit.Count(e => e.Status == OvertimeEntryStatus.Draft),
+                    Pending = unit.Count(e => e.Status == OvertimeEntryStatus.Pending),
+                    Correction = unit.Count(e => e.Status == OvertimeEntryStatus.Correction),
+                    Rejected = unit.Count(e => e.Status == OvertimeEntryStatus.Rejected),
+                    Approved = unit.Count(e => e.Status == OvertimeEntryStatus.Approved)
                 }).ToListAsync(cancellationToken);
             foreach (var row in deliveryRows)
             {
@@ -545,7 +553,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             CheckVersion(entry!.Version, input.Version);
             Require(entry.Status is OvertimeEntryStatus.Draft or OvertimeEntryStatus.Correction, "Yalnızca taslak veya düzeltmeye gönderilen kayıt düzenlenebilir.");
             Require(entry.PeriodId is null, "İmzaya çıkarılan kayıt değiştirilemez.");
-            await EnsureOpen(db, entry.UnitId, entry.WorkDate, cancellationToken);
+            await EnsureOpen(db, entry.EffectiveUnitId, entry.WorkDate, cancellationToken);
         }
         var info = await db.IsBilgileri_Table.AsNoTracking().Include(x => x.BirimTanim).Include(x => x.UnvanTanim)
             .SingleOrDefaultAsync(x => x.PersonelId == personelId, cancellationToken);
@@ -555,7 +563,10 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
         Require(info.UnvanId.HasValue, "Personelin unvanı tanımlanmamış. İK ile görüşün.");
         var hours = await db.OvertimeSchedules.Where(x => x.TitleId == info.UnvanId).Select(x => (int?)x.WeeklyHours).SingleOrDefaultAsync(cancellationToken);
         Require(hours is 40 or 45, "Unvanınızın 40/45 saat çalışma grubu İK tarafından tanımlanmalıdır.");
-        await EnsureOpen(db, info.BirimId!.Value, input.WorkDate.Date, cancellationToken);
+        var alternativeId = await AlternativeUnits.ResolveAsync(db, AssignmentScope.Overtime, personelId, input.WorkDate, cancellationToken);
+        var alternative = alternativeId.HasValue ? await AlternativeUnits.TargetAsync(db, alternativeId.Value, personelId, cancellationToken) : null;
+        Require(!alternativeId.HasValue || alternative != null, AlternativeUnits.InvalidTarget);
+        await EnsureOpen(db, alternativeId ?? info.BirimId!.Value, input.WorkDate.Date, cancellationToken);
         var existing = await db.OvertimeEntries.Where(x => x.PersonelId == personelId && x.WorkDate == input.WorkDate.Date && x.Id != input.Id)
             .Select(x => new { x.Status, x.PeriodId }).SingleOrDefaultAsync(cancellationToken);
         if (existing is not null)
@@ -576,7 +587,9 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
         entry ??= new OvertimeEntry { PersonelId = personelId };
         var before = isNew ? null : EntrySnapshot(entry);
         entry.WorkDate = input.WorkDate.Date;
-        entry.UnitId = info.BirimId.Value;
+        entry.UnitId = info.BirimId!.Value;
+        entry.ApprovalUnitId = alternative?.Id;
+        entry.ApprovalUnitName = alternative?.Adi;
         entry.UnitName = info.BirimTanim!.Adi ?? "";
         entry.Title = info.UnvanTanim?.Adi ?? "";
         entry.NormalWeeklyMinutes = hours!.Value * 60;
@@ -603,7 +616,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
 
     private static object EntrySnapshot(OvertimeEntry entry) => new
     {
-        entry.PersonelId, entry.FullName, entry.PersonnelType, entry.KadroHariciKurum, entry.WorkDate, entry.Reason, entry.Status, entry.UnitId, entry.UnitName, entry.Title, entry.NormalWeeklyMinutes,
+        entry.PersonelId, entry.FullName, entry.PersonnelType, entry.KadroHariciKurum, entry.WorkDate, entry.Reason, entry.Status, entry.UnitId, entry.UnitName, entry.ApprovalUnitId, entry.ApprovalUnitName, entry.Title, entry.NormalWeeklyMinutes,
         entry.NotifyByEmail, Intervals = entry.Intervals.Select(x => new { x.StartMinute, x.EndMinute }).ToArray()
     };
 
@@ -616,7 +629,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             CheckVersion(entry!.Version, version);
             Require(entry.PeriodId is null && entry.Status is OvertimeEntryStatus.Draft or OvertimeEntryStatus.Correction or OvertimeEntryStatus.Pending,
                 "Bu kayıt geri çekilemez.");
-            await EnsureOpen(db, entry.UnitId, entry.WorkDate, cancellationToken);
+            await EnsureOpen(db, entry.EffectiveUnitId, entry.WorkDate, cancellationToken);
             entry.Status = OvertimeEntryStatus.Draft;
             Audit(db, "Kayıt geri çekildi", "Giriş yetkisi bulunan kullanıcı düzenlemek için kaydı taslağa aldı.", entryId);
             return true;
@@ -631,7 +644,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             Require(entry is not null, "Kayıt bulunamadı.");
             CheckVersion(entry!.Version, version);
             Require(entry.Status == OvertimeEntryStatus.Draft && entry.PeriodId is null, "Yalnızca çizelgeye alınmamış taslak kayıtlar silinebilir.");
-            var periodId = await EnsureOpen(db, entry.UnitId, entry.WorkDate, cancellationToken);
+            var periodId = await EnsureOpen(db, entry.EffectiveUnitId, entry.WorkDate, cancellationToken);
             Audit(db, "Taslak silindi", JsonSerializer.Serialize(EntrySnapshot(entry)), entry.Id, periodId);
             db.OvertimeEntries.Remove(entry);
             return true;
@@ -648,7 +661,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             Require(entry.PeriodId is null && (entry.Status == OvertimeEntryStatus.Pending ||
                 (entry.Status == OvertimeEntryStatus.Approved && decision == OvertimeEntryStatus.Correction)),
                 "Onay bekleyen kayıt incelenebilir; onaylı kayıt yalnızca çizelgeye alınmadan önce düzeltmeye gönderilebilir.");
-            await EnsureOpen(db, entry.UnitId, entry.WorkDate, cancellationToken);
+            await EnsureOpen(db, entry.EffectiveUnitId, entry.WorkDate, cancellationToken);
             entry.Status = decision;
             entry.ReviewReason = reason.Trim();
             var audit = Audit(db, decision.Label(), reason.Trim(), entryId);
@@ -690,8 +703,10 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             "Dönem Pazartesi başlayıp Pazar bitmeli, en az bir tam hafta ve en fazla bir yıl olmalıdır.");
         Require(dueDate.Date >= end.Date, "Son teslim tarihi dönem bitişinden önce olamaz.");
         Require(!await ActivePeriods(db).AnyAsync(x => x.StartDate <= end.Date && x.EndDate >= start.Date, ct), "Bu tarihlerle çakışan bir dönem var.");
+        var assigned = AlternativeUnits.During(db, AssignmentScope.Overtime, start.Date, end.Date);
         var units = await db.BirimTanim_Table.AsNoTracking().Where(x => x.Aktif == true &&
-            (db.IsBilgileri_Table.Any(i => i.BirimId == x.Id) || db.OvertimeEntries.Any(e => e.UnitId == x.Id && e.WorkDate >= start.Date && e.WorkDate <= end.Date)))
+            (db.IsBilgileri_Table.Any(i => i.BirimId == x.Id) || assigned.Any(a => a.UnitId == x.Id) ||
+             db.OvertimeEntries.Any(e => (e.ApprovalUnitId ?? e.UnitId) == x.Id && e.WorkDate >= start.Date && e.WorkDate <= end.Date)))
             .ToListAsync(ct);
         Require(units.Count > 0, "Döneme alınabilecek aktif personel birimi bulunamadı.");
         if (!sendEmail)
@@ -791,15 +806,19 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
         => Run(true, async (db, actor) =>
         {
             var delivery = await db.OvertimeDeliveries.SingleOrDefaultAsync(x => x.Id == deliveryId, cancellationToken);
-            Require(delivery is not null && (delivery.ManagerId == actor.Id || actor.IsHr), "Birim çizelgesine erişim yetkiniz yok.");
+            Require(delivery is not null && (actor.ManagedUnits.Contains(delivery.UnitId) || actor.IsHr), "Birim çizelgesine erişim yetkiniz yok.");
             CheckVersion(delivery!.Version, version);
             var period = await CollectingPeriod(db, delivery.PeriodId, cancellationToken);
             Require(delivery.Status == OvertimeDeliveryStatus.Requested, "Birim çizelgesi zaten oluşturulmuş.");
-            var entries = await db.OvertimeEntries.Where(x => x.UnitId == delivery.UnitId && x.WorkDate >= period.StartDate && x.WorkDate <= period.EndDate).ToListAsync(cancellationToken);
+            var entries = await db.OvertimeEntries.Where(x => (x.ApprovalUnitId ?? x.UnitId) == delivery.UnitId && x.WorkDate >= period.StartDate && x.WorkDate <= period.EndDate).ToListAsync(cancellationToken);
             Require(entries.Any(x => x.Status == OvertimeEntryStatus.Approved), "Bu birimde dönem içinde onaylı fazla mesai kaydı bulunmuyor.");
             Require(entries.All(x => x.Status is OvertimeEntryStatus.Approved or OvertimeEntryStatus.Rejected), "Birimde taslak, onay veya düzeltme bekleyen kayıtlar var. Önce bu kayıtları sonuçlandırın.");
             Require(entries.All(x => x.PeriodId == null), "Başka bir çizelgeye alınmış kayıt var.");
             foreach (var entry in entries.Where(x => x.Status == OvertimeEntryStatus.Approved)) entry.PeriodId = period.Id;
+            var signatures = await ReportSignaturesAsync(db, [delivery.UnitId], cancellationToken);
+            delivery.SignaturesJson = JsonSerializer.Serialize(signatures[delivery.UnitId]);
+            delivery.ManagerId = await db.BirimTanim_Table.Where(u => u.Id == delivery.UnitId && u.Aktif == true)
+                .Select(u => u.AmirId).SingleOrDefaultAsync(cancellationToken);
             delivery.Status = OvertimeDeliveryStatus.Issued;
             delivery.Revision++;
             delivery.IssuedAt = DateTime.Now;
@@ -838,7 +857,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             CheckVersion(delivery!.Version, version);
             await CollectingPeriod(db, delivery.PeriodId, cancellationToken);
             Require(delivery.Status != OvertimeDeliveryStatus.Requested, "Birim zaten açık.");
-            var entries = await db.OvertimeEntries.Where(x => x.PeriodId == delivery.PeriodId && x.UnitId == delivery.UnitId).ToListAsync(cancellationToken);
+            var entries = await db.OvertimeEntries.Where(x => x.PeriodId == delivery.PeriodId && (x.ApprovalUnitId ?? x.UnitId) == delivery.UnitId).ToListAsync(cancellationToken);
             foreach (var entry in entries)
             {
                 entry.PeriodId = null;
@@ -851,6 +870,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
                 Audit(db, "İmzalı evrak teslimi geri alındı", $"{delivery.UnitName}: {reason.Trim()}", periodId: delivery.PeriodId);
             delivery.Status = OvertimeDeliveryStatus.Requested;
             delivery.IssuedAt = delivery.ReceivedAt = null;
+            delivery.SignaturesJson = null;
             Audit(db, requestCorrection ? "Birim yeniden açıldı" : "Birim çizelgesi geri alındı", $"{delivery.UnitName}: {reason.Trim()}. Önceki çıktı geçersizdir.", periodId: delivery.PeriodId);
             return true;
         }, cancellationToken);
@@ -881,7 +901,7 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             CheckVersion(period.Version, version);
             Require(await db.OvertimeDeliveries.AnyAsync(x => x.PeriodId == periodId, cancellationToken) &&
                 !await db.OvertimeDeliveries.AnyAsync(x => x.PeriodId == periodId && x.Status != OvertimeDeliveryStatus.Received &&
-                    db.OvertimeEntries.Any(e => e.UnitId == x.UnitId && e.WorkDate >= period.StartDate && e.WorkDate <= period.EndDate && e.Status == OvertimeEntryStatus.Approved), cancellationToken), "Onaylı mesaisi bulunan bütün birimlerin imzalı çizelgeleri teslim alınmalıdır.");
+                    db.OvertimeEntries.Any(e => (e.ApprovalUnitId ?? e.UnitId) == x.UnitId && e.WorkDate >= period.StartDate && e.WorkDate <= period.EndDate && e.Status == OvertimeEntryStatus.Approved), cancellationToken), "Onaylı mesaisi bulunan bütün birimlerin imzalı çizelgeleri teslim alınmalıdır.");
             Require(!await db.OvertimeEntries.AnyAsync(x => x.WorkDate >= period.StartDate && x.WorkDate <= period.EndDate &&
                 (x.Status != OvertimeEntryStatus.Rejected && (x.Status != OvertimeEntryStatus.Approved || x.PeriodId != periodId)), cancellationToken), "Dönem içinde çizelge dışında kalan veya sonuçlandırılmamış kayıtlar var.");
             var entries = await db.OvertimeEntries.Include(x => x.Intervals).Where(x => x.PeriodId == periodId).ToListAsync(cancellationToken);
@@ -984,12 +1004,12 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
                 await DelegatedPersonIds(db, actor).ContainsAsync(targetId, cancellationToken);
 
             if (unitId.HasValue)
-                Require(actor.IsHr || await db.OvertimeDeliveries.AnyAsync(x => x.PeriodId == periodId && x.UnitId == unitId && x.ManagerId == actor.Id, cancellationToken), "Birim çizelgesini görme yetkiniz yok.");
+                Require(actor.IsHr || await ManagedDeliveries(db.OvertimeDeliveries, actor).AnyAsync(x => x.PeriodId == periodId && x.UnitId == unitId, cancellationToken), "Birim çizelgesini görme yetkiniz yok.");
             else if (!actor.IsHr && personelId != actor.Id && !isDelegatedReport)
                 throw new RuleException(Error.Forbidden("Bu personelin çizelgesini görme yetkiniz bulunmuyor."));
             var entries = db.OvertimeEntries.AsNoTracking()
                 .Where(x => x.WorkDate >= period!.StartDate && x.WorkDate <= period.EndDate);
-            if (unitId.HasValue) entries = entries.Where(x => x.UnitId == unitId);
+            if (unitId.HasValue) entries = entries.Where(x => (x.ApprovalUnitId ?? x.UnitId) == unitId);
             if (personelId.HasValue) entries = entries.Where(x => x.PersonelId == personelId);
             var list = await entries.Where(x => x.Status == OvertimeEntryStatus.Approved).Include(x => x.Intervals)
                 .OrderBy(x => x.FullName).ThenBy(x => x.WorkDate).ToListAsync(cancellationToken);
@@ -1015,7 +1035,15 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
                     .ToDictionaryAsync(x => x.Status, x => x.Count, cancellationToken);
             }
             if (!summary)
-                result.UnitSignatures = await ReportSignaturesAsync(db, list.Select(x => x.UnitId).Distinct().ToList(), cancellationToken);
+            {
+                var unitIds = list.Select(x => x.EffectiveUnitId).Distinct().ToList();
+                var frozen = await db.OvertimeDeliveries.AsNoTracking().Where(d => d.PeriodId == periodId &&
+                    unitIds.Contains(d.UnitId) && d.Status != OvertimeDeliveryStatus.Requested && d.SignaturesJson != null)
+                    .Select(d => new { d.UnitId, d.SignaturesJson }).ToListAsync(cancellationToken);
+                result.UnitSignatures = await ReportSignaturesAsync(db, unitIds.Except(frozen.Select(d => d.UnitId)).ToList(), cancellationToken);
+                foreach (var item in frozen)
+                    result.UnitSignatures[item.UnitId] = JsonSerializer.Deserialize<OvertimeUnitSignatures>(item.SignaturesJson!)!;
+            }
             else
             {
                 var directorUnits = await db.BirimTanim_Table.AsNoTracking().Where(x => x.Aktif == true && x.AmirId.HasValue)

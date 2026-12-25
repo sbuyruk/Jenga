@@ -5,6 +5,9 @@ namespace Jenga.DataAccess.Services.IKYS;
 
 public interface IOvertimeService
 {
+    Task<Result<AssignmentAdminData>> GetAssignmentsAsync(CancellationToken ct = default);
+    Task<Result<int>> SaveAssignmentAsync(AssignmentInput input, CancellationToken ct = default);
+    Task<Result<int>> RemoveAssignmentAsync(int id, CancellationToken ct = default);
     Task<Result<bool>> SetExternalInstitutionAsync(int personelId, string institution, CancellationToken cancellationToken = default);
     Task<Result<OvertimeWorkspace>> LoadAsync(string scope, DateTime start, DateTime end, CancellationToken cancellationToken = default);
     Task<Result<DateTime?>> GetNextPeriodStartAsync(CancellationToken cancellationToken = default);

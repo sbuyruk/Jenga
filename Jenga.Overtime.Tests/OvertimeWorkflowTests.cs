@@ -26,7 +26,7 @@ public sealed class OvertimeDatabase : IAsyncLifetime, IDbContextFactory<Applica
             var keep = new HashSet<Type>
             {
                 typeof(Personel), typeof(IletisimBilgileri), typeof(IsBilgileri), typeof(BirimTanim), typeof(UnvanTanim), typeof(GorevTanim), typeof(ResmiTatil),
-                typeof(Role), typeof(PersonelRole),
+                typeof(Role), typeof(PersonelRole), typeof(AlternativeUnit),
                 typeof(QueuedEmail), typeof(OvertimeEntry), typeof(OvertimeInterval), typeof(OvertimePeriod), typeof(OvertimeDelivery), typeof(EmailDelivery),
                 typeof(OvertimeSchedule), typeof(OvertimePersonResult), typeof(OvertimeEvent), typeof(OvertimeDelegation)
             };
@@ -158,6 +158,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
             DELETE FROM PortalToplantiDelivery_Table; DELETE FROM PortalToplantiOutbox_Table; DELETE FROM OvertimeDelegation_Table; DELETE FROM OvertimeEvent_Table; DELETE FROM OvertimeInterval_Table;
             DELETE FROM OvertimeResult_Table; DELETE FROM OvertimeEntry_Table; DELETE FROM OvertimeDelivery_Table;
             DELETE FROM OvertimePeriod_Table; DELETE FROM OvertimeSchedule_Table;
+            DELETE FROM PersonelAlternatifBirim_Table;
             DELETE FROM ResmiTatil_Table;
             DELETE FROM IletisimBilgileri_Table;
             DELETE FROM Auth_PersonnelRole_Table; DELETE FROM Auth_Role_Table;
@@ -1779,6 +1780,151 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Assert.Equal(2, workspace.Titles.Count);
         Assert.Equal(40, Assert.Single(workspace.Titles, x => x.Id == seed.Title).WeeklyHours);
         Assert.Null(Assert.Single(workspace.Titles, x => x.Name == "Şoför").WeeklyHours);
+    }
+
+    private async Task<int> AddApprovalUnit()
+    {
+        await using var db = database.CreateDbContext();
+        var unit = new BirimTanim { Adi = "Özel Kalem", KisaAdi = "ÖK", ParentId = 0, AmirId = await PersonId("other"),
+            Aktif = true, Sira = 2, BolgeId = 1 };
+        db.BirimTanim_Table.Add(unit);
+        await db.SaveChangesAsync();
+        return unit.Id;
+    }
+
+    [Fact]
+    public async Task AlternativeAssignmentIsScopedVersionedAndReroutesOpenEntriesOnly()
+    {
+        var seed = await Reset();
+        var target = await AddApprovalUnit();
+        var worker = Service("worker");
+        var hr = Service("hr", true);
+        var manager = Service("manager");
+        var other = Service("other");
+        var input = new AssignmentInput(0, seed.Worker, target, Monday, null, "Makam şoförü");
+        Assert.False((await worker.GetAssignmentsAsync()).IsSuccess);
+        Assert.False((await worker.SaveAssignmentAsync(input)).IsSuccess);
+        Assert.False((await hr.SaveAssignmentAsync(input with { UnitId = seed.Unit })).IsSuccess);
+        Assert.False((await hr.SaveAssignmentAsync(input with { PersonelId = await PersonId("other") })).IsSuccess);
+        Assert.False((await hr.SaveAssignmentAsync(input with { EndDate = Monday.AddDays(-1) })).IsSuccess);
+        var preview = Success(await hr.PreviewPeriodAsync("Dönem", Monday, Monday.AddDays(6), Monday.AddDays(8), sendEmail: false));
+        var period = Success(await hr.CreatePeriodAsync(preview));
+        Success(await worker.SaveEntryAsync(Input()));
+        var original = await Entry();
+        Assert.Equal(1, Success(await hr.SaveAssignmentAsync(input)));
+        var data = Success(await hr.GetAssignmentsAsync());
+        var first = Assert.Single(data.Rows).Assignment;
+        Assert.Equal("hr", first.Olusturan);
+        Assert.Equal("other Test", Assert.Single(data.Units, u => u.Id == target).Manager);
+        Assert.False((await hr.SaveAssignmentAsync(input with { StartDate = Monday.AddDays(30) })).IsSuccess);
+        Assert.False((await manager.RemoveAssignmentAsync(first.Id)).IsSuccess);
+        Assert.Equal(0, Success(await manager.CountPendingReviewsAsync()));
+        Assert.Equal(1, Success(await other.CountPendingReviewsAsync()));
+        Assert.False((await manager.GetEntryHistoryAsync(original.Id)).IsSuccess);
+        var routed = await Entry();
+        Assert.Equal(seed.Unit, routed.UnitId);
+        Assert.Equal(target, routed.ApprovalUnitId);
+        Assert.False((await manager.ReviewAsync(routed.Id, routed.Version, OvertimeEntryStatus.Approved, "")).IsSuccess);
+        Assert.Equal(1, Success(await hr.SaveAssignmentAsync(input with { Id = first.Id, EndDate = Monday.AddDays(4) })));
+        Assert.False((await hr.RemoveAssignmentAsync(first.Id)).IsSuccess);
+        Assert.Null((await Entry()).ApprovalUnitId);
+        var rows = Success(await hr.GetAssignmentsAsync()).Rows;
+        var current = Assert.Single(rows, r => r.Assignment.IsActive).Assignment;
+        Assert.Equal(first.Id, current.PreviousId);
+        Assert.Equal("hr", Assert.Single(rows, r => !r.Assignment.IsActive).Assignment.Degistiren);
+        Assert.Equal(0, Success(await hr.RemoveAssignmentAsync(current.Id)));
+        Assert.Equal(1, Success(await hr.SaveAssignmentAsync(input)));
+        routed = await Entry();
+        Assert.Equal(1, await Dispatch());
+        Assert.Equal("other@example.org", Assert.Single(_email.Messages).To);
+        Success(await other.ReviewAsync(routed.Id, routed.Version, OvertimeEntryStatus.Approved, ""));
+        var active = Assert.Single(Success(await hr.GetAssignmentsAsync()).Rows, r => r.Assignment.IsActive);
+        Assert.Equal(0, Success(await hr.RemoveAssignmentAsync(active.Assignment.Id)));
+        Assert.Equal(target, (await Entry()).EffectiveUnitId);
+        Assert.Single(Success(await other.GetReportAsync(period, target, null)).Entries);
+        Assert.Empty(Success(await manager.GetReportAsync(period, seed.Unit, null)).Entries);
+        Assert.False((await manager.GetReportAsync(period, target, null)).IsSuccess);
+        Assert.Equal(1, Assert.Single(Success(await other.LoadAsync("team", Monday, Monday)).Deliveries).ApprovedEntryCount);
+    }
+
+    [Fact]
+    public async Task AssignmentCannotMoveOpenEntriesIntoFrozenChartAndRollsBack()
+    {
+        var seed = await Reset();
+        var target = await AddApprovalUnit();
+        var hr = Service("hr", true);
+        var worker = Service("worker");
+        var other = Service("other");
+        var input = new AssignmentInput(0, seed.Worker, target, Monday, Monday, null);
+        Success(await hr.SaveAssignmentAsync(input));
+        Success(await worker.SaveEntryAsync(Input(Monday)));
+        var entry = await Entry();
+        Success(await other.ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
+        var draft = Input(Monday.AddDays(1));
+        draft.Submit = false;
+        Success(await worker.SaveEntryAsync(draft));
+        Success(await CreatePeriod(hr, "Dönem", Monday, Monday.AddDays(6), Monday.AddDays(8)));
+        var delivery = Assert.Single(Success(await other.LoadAsync("team", Monday, Monday.AddDays(6))).Deliveries);
+        Success(await other.IssueUnitAsync(delivery.Id, delivery.Version));
+        var original = Assert.Single(Success(await hr.GetAssignmentsAsync()).Rows).Assignment;
+        var extend = input with { Id = original.Id, EndDate = null };
+        Assert.False((await hr.SaveAssignmentAsync(extend)).IsSuccess);
+        var unchanged = Assert.Single(Success(await hr.GetAssignmentsAsync()).Rows).Assignment;
+        Assert.True(unchanged.IsActive);
+        Assert.Equal(Monday, unchanged.EndDate);
+        var pendingDraft = Assert.Single(Success(await worker.LoadAsync("mine", draft.WorkDate, draft.WorkDate)).Entries);
+        Assert.Null(pendingDraft.ApprovalUnitId);
+        var frozen = Assert.Single(Success(await hr.LoadAsync("hr", Monday, Monday.AddDays(6))).Deliveries, d => d.UnitId == target);
+        Success(await hr.ReleaseUnitAsync(frozen.Id, frozen.Version, "Görevlendirme"));
+        Assert.Equal(1, Success(await hr.SaveAssignmentAsync(extend)));
+        Assert.Equal(target, Assert.Single(Success(await worker.LoadAsync("mine", draft.WorkDate, draft.WorkDate)).Entries).ApprovalUnitId);
+    }
+
+    [Fact]
+    public async Task DateBoundAlternativeRoutesEmailFreezesSignatureAndKeepsOneCalculation()
+    {
+        var seed = await Reset();
+        var target = await AddApprovalUnit();
+        var hr = Service("hr", true);
+        var worker = Service("worker");
+        var other = Service("other");
+        var manager = Service("manager");
+        Success(await hr.SaveAssignmentAsync(new(0, seed.Worker, target, Monday, Monday, null)));
+        Success(await worker.SaveEntryAsync(Input(Monday)));
+        Success(await worker.SaveEntryAsync(Input(Monday.AddDays(1))));
+        Assert.Equal(2, await Dispatch());
+        Assert.Equal(new[] { "other@example.org", "manager@example.org" }, _email.Messages.Select(m => m.To));
+        var period = Success(await CreatePeriod(hr, "Dönem", Monday, Monday.AddDays(6), Monday.AddDays(8)));
+        foreach (var approver in new[] { other, manager })
+        {
+            var team = Success(await approver.LoadAsync("team", Monday, Monday.AddDays(6)));
+            var entry = Assert.Single(team.Entries);
+            var delivery = Assert.Single(team.Deliveries);
+            Assert.Equal(entry.EffectiveUnitId, delivery.UnitId);
+            Assert.Equal(1, delivery.PendingEntryCount);
+            Success(await approver.ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
+            Success(await approver.IssueUnitAsync(delivery.Id, delivery.Version));
+        }
+        await using (var db = database.CreateDbContext())
+        {
+            (await db.BirimTanim_Table.SingleAsync(u => u.Id == target)).AmirId = await PersonId("hr");
+            await db.SaveChangesAsync();
+        }
+        var report = Success(await worker.GetReportAsync(period, null, null));
+        Assert.Equal(2, report.Entries.Count);
+        Assert.Equal("other Test", report.UnitSignatures[target].ManagerName);
+        Assert.Equal("manager Test", report.UnitSignatures[seed.Unit].ManagerName);
+        Assert.Single(report.Results);
+        var deliveries = Success(await hr.LoadAsync("hr", Monday, Monday.AddDays(6))).Deliveries;
+        foreach (var d in deliveries) Success(await hr.ReceiveUnitAsync(d.Id, d.Version));
+        Success(await hr.PrepareSignatureAsync(period, (await Period()).Version));
+        Assert.Single(Success(await hr.GetReportAsync(period, null, null)).Results);
+        var alt = Assert.Single(Success(await hr.LoadAsync("hr", Monday, Monday.AddDays(6))).Deliveries, d => d.UnitId == target);
+        Success(await hr.ReopenPeriodAsync(period, (await Period()).Version, "Düzeltme"));
+        Success(await hr.ReopenUnitAsync(alt.Id, alt.Version, "Düzeltme"));
+        var remaining = Assert.Single(Success(await worker.GetReportAsync(period, null, null)).Entries);
+        Assert.Equal(seed.Unit, remaining.EffectiveUnitId);
+        Assert.Equal(period, remaining.PeriodId);
     }
 
     [Fact]

@@ -362,6 +362,29 @@ public sealed class OvertimeReportTests
         else Assert.DoesNotContain("Genel Müdür Yardımcısı", html);
     }
 
+    [Fact]
+    public async Task PersonalChartSeparatesApprovalUnitsAndRetainsHomeUnit()
+    {
+        var date = new DateTime(2026, 11, 23);
+        var report = new OvertimeReport { Period = new() { StartDate = date, EndDate = date.AddDays(6) } };
+        report.Entries.Add(new() { PersonelId = 93, UnitId = 1, UnitName = "İdari İşler", WorkDate = date, Reason = "İlk görev" });
+        report.Entries.Add(new() { PersonelId = 93, UnitId = 1, UnitName = "İdari İşler", ApprovalUnitId = 2,
+            ApprovalUnitName = "Özel Kalem", WorkDate = date.AddDays(1), Reason = "İkinci görev" });
+        report.UnitSignatures[1] = new() { ManagerName = "İlk amir" };
+        report.UnitSignatures[2] = new() { ManagerName = "İkinci amir", DeputyGeneralManagerName = "Üst amir" };
+        var sheets = (await RenderAsync(report, 1)).Split("AYLIK FAZLA ÇALIŞMA ÇİZELGESİ");
+        Assert.Equal(3, sheets.Length);
+        Assert.Contains("İlk görev", sheets[1]);
+        Assert.Contains("İlk amir", sheets[1]);
+        Assert.DoesNotContain("İkinci", sheets[1]);
+        Assert.Contains("Birimi: İdari İşler", sheets[2]);
+        Assert.Contains("Onay birimi: Özel Kalem", sheets[2]);
+        Assert.Contains("İkinci görev", sheets[2]);
+        Assert.Contains("İkinci amir", sheets[2]);
+        Assert.Contains("Üst amir", sheets[2]);
+        Assert.DoesNotContain("İlk", sheets[2]);
+    }
+
     [Theory]
     [InlineData(0, false, "3:00")]
     [InlineData(5, false, "2:45")]

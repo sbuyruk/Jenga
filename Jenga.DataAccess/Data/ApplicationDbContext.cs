@@ -88,6 +88,7 @@ namespace Jenga.DataAccess.Data
         public DbSet<MaterialAssetLog> MaterialAssetLog_Table { get; set; }
 
         //IKYS
+        public DbSet<AlternativeUnit> AlternativeUnits { get; set; }
         public DbSet<OvertimeEntry> OvertimeEntries { get; set; }
         public DbSet<OvertimeInterval> OvertimeIntervals { get; set; }
         public DbSet<OvertimePeriod> OvertimePeriods { get; set; }
@@ -178,6 +179,9 @@ namespace Jenga.DataAccess.Data
             }
             modelBuilder.Entity<Harcirah>().Property(x => x.Miktar).HasPrecision(18, 2).IsConcurrencyToken();
             modelBuilder.Entity<Harcirah>().Property(x => x.Aciklama).IsConcurrencyToken();
+            modelBuilder.Entity<AlternativeUnit>().HasIndex(x => new { x.PersonelId, x.Scope, x.IsActive, x.StartDate });
+            modelBuilder.Entity<AlternativeUnit>().HasOne<Personel>().WithMany().HasForeignKey(x => x.PersonelId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<AlternativeUnit>().HasOne<BirimTanim>().WithMany().HasForeignKey(x => x.UnitId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<OvertimeDelegation>().HasIndex(x => new { x.DelegatePersonelId, x.TargetPersonelId }).IsUnique();
             modelBuilder.Entity<OvertimeDelegation>().HasOne<Personel>().WithMany()
                 .HasForeignKey(x => x.DelegatePersonelId).OnDelete(DeleteBehavior.Restrict);
