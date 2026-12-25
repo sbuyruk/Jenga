@@ -1027,7 +1027,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
     [InlineData(true)]
     public async Task OwnerCanDeleteDraftOrWithdrawnEntryAndReuseDate(bool withdraw)
     {
-        var seed = await Reset();
+        await Reset();
         var worker = Service("worker");
         var input = Input();
         input.Submit = withdraw;
@@ -1040,7 +1040,6 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
             Assert.False((await worker.DeleteDraftAsync(id, entry.Version)).IsSuccess);
             entry = await Entry();
         }
-        Success(await Service("hr", true).SetDelegationsAsync(await PersonId("other"), [seed.Worker], []));
         Assert.False((await Service("other").DeleteDraftAsync(id, entry.Version)).IsSuccess);
         Assert.False((await Service("manager").DeleteDraftAsync(id, entry.Version)).IsSuccess);
 
@@ -1055,6 +1054,61 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Assert.False(await db.OvertimeIntervals.AnyAsync(x => x.EntryId == id));
         Assert.Equal("worker", (await db.OvertimeEvents.SingleAsync(x => x.EntryId == id && x.Action == "Taslak silindi")).Olusturan);
         Success(await worker.SaveEntryAsync(input));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DelegateCanDeleteAssignedDraftAndPeriodHistoryRetainsActorAndEntry(bool createdByDelegate)
+    {
+        var seed = await Reset();
+        var hr = Service("hr", true);
+        var delegated = Service("other");
+        Success(await hr.SetDelegationsAsync(await PersonId("other"), [seed.Worker], []));
+        var periodId = Success(await CreatePeriod(hr, "Test", Monday, Monday.AddDays(6), Monday.AddDays(8)));
+        var input = Input();
+        input.Submit = false;
+        input.PersonelId = seed.Worker;
+        var id = Success(await (createdByDelegate ? delegated : Service("worker")).SaveEntryAsync(input));
+        var entry = await Entry();
+        Assert.False((await delegated.DeleteDraftAsync(id, [])).IsSuccess);
+        Success(await delegated.DeleteDraftAsync(id, entry.Version));
+        Assert.False((await delegated.DeleteDraftAsync(id, entry.Version)).IsSuccess);
+
+        var workspace = Success(await delegated.LoadAsync("delegated", Monday, Monday.AddDays(6)));
+        Assert.Empty(workspace.Entries);
+        Assert.Empty(Assert.Single(workspace.Periods).DelegatedReportPeople);
+        var report = Success(await hr.GetReportAsync(periodId, null, null));
+        var deleted = Assert.Single(report.Events, x => x.EntryId == id && x.Action == "Taslak silindi");
+        Assert.Equal("other", deleted.Olusturan);
+        Assert.NotNull(deleted.OlusturmaTarihi);
+        var details = OvertimeDisplay.EventDetails(deleted.Details);
+        Assert.Contains(entry.FullName, details);
+        Assert.Contains(entry.WorkDate.ToString("dd.MM.yyyy"), details);
+        Assert.Contains(entry.Reason, details);
+        Assert.Contains("8:00–16:00", details);
+        await using var db = database.CreateDbContext();
+        Assert.False(await db.OvertimeIntervals.AnyAsync(x => x.EntryId == id));
+    }
+
+    [Fact]
+    public async Task DelegateCannotDeletePendingEntryOrDraftAfterRevocation()
+    {
+        var seed = await Reset();
+        var hr = Service("hr", true);
+        var operatorId = await PersonId("other");
+        var delegated = Service("other");
+        Success(await hr.SetDelegationsAsync(operatorId, [seed.Worker], []));
+        var id = Success(await Service("worker").SaveEntryAsync(Input()));
+        var pending = await Entry();
+        Assert.False((await delegated.DeleteDraftAsync(id, pending.Version)).IsSuccess);
+        Success(await delegated.WithdrawAsync(id, pending.Version));
+        var draft = await Entry();
+        Success(await hr.SetDelegationsAsync(operatorId, [], [seed.Worker]));
+        Assert.False((await delegated.DeleteDraftAsync(id, draft.Version)).IsSuccess);
+        Assert.Equal(OvertimeEntryStatus.Draft, (await Entry()).Status);
+        await using var db = database.CreateDbContext();
+        Assert.False(await db.OvertimeEvents.AnyAsync(x => x.Action == "Taslak silindi"));
     }
 
     [Theory]
@@ -2243,6 +2297,43 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
             Assert.False((await hr.SetDelegationsAsync(noAccount.Id, [seed.Worker], [])).IsSuccess);
         }
         Assert.Empty(Success(await hr.GetDelegationsAsync()).Assignments);
+    }
+
+    [Fact]
+    public async Task DelegatedReportPeopleAreDistinctAndScopedToEachFullPeriodAndCurrentAssignments()
+    {
+        var seed = await Reset();
+        var hr = Service("hr", true);
+        var delegated = Service("other");
+        var operatorId = await PersonId("other");
+        var secondId = await PersonId("hr");
+        var managerId = await PersonId("manager");
+        Success(await hr.SetDelegationsAsync(operatorId, [seed.Worker, secondId], []));
+        var first = Success(await CreatePeriod(hr, "İlk", Monday, Monday.AddDays(6), Monday.AddDays(8)));
+        var second = Success(await CreatePeriod(hr, "İkinci", Monday.AddDays(7), Monday.AddDays(13), Monday.AddDays(15)));
+        var empty = Success(await CreatePeriod(hr, "Üçüncü", Monday.AddDays(14), Monday.AddDays(20), Monday.AddDays(22)));
+        await using var db = database.CreateDbContext();
+        void Add(int personId, int day, OvertimeEntryStatus status) => db.OvertimeEntries.Add(new()
+        {
+            PersonelId = personId, UnitId = seed.Unit, WorkDate = Monday.AddDays(day), Status = status, Reason = "Test"
+        });
+        Add(seed.Worker, 0, OvertimeEntryStatus.Pending);
+        Add(seed.Worker, 1, OvertimeEntryStatus.Correction);
+        Add(secondId, 7, OvertimeEntryStatus.Draft);
+        Add(managerId, 7, OvertimeEntryStatus.Approved);
+        Add(operatorId, 14, OvertimeEntryStatus.Approved);
+        await db.SaveChangesAsync();
+
+        var workspace = Success(await delegated.LoadAsync("delegated", Monday.AddDays(2), Monday.AddDays(14)));
+        Assert.Equal(2, workspace.DelegatedPeople.Count);
+        Assert.Equal(seed.Worker, Assert.Single(workspace.Periods.Single(p => p.Id == first).DelegatedReportPeople).Id);
+        Assert.Equal(secondId, Assert.Single(workspace.Periods.Single(p => p.Id == second).DelegatedReportPeople).Id);
+        Assert.Empty(workspace.Periods.Single(p => p.Id == empty).DelegatedReportPeople);
+
+        Success(await hr.SetDelegationsAsync(operatorId, [secondId], [seed.Worker, secondId]));
+        workspace = Success(await delegated.LoadAsync("delegated", Monday, Monday.AddDays(6)));
+        Assert.Empty(Assert.Single(workspace.Periods).DelegatedReportPeople);
+        Assert.Equal(secondId, Assert.Single(workspace.DelegatedPeople).Id);
     }
 
     [Fact]

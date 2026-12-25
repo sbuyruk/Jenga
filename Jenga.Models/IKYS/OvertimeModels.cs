@@ -44,6 +44,7 @@ public sealed class OvertimeInterval
 [Table("OvertimePeriod_Table")]
 public sealed class OvertimePeriod : BaseModel
 {
+    [NotMapped] public List<OvertimePersonOption> DelegatedReportPeople { get; set; } = [];
     [NotMapped] public int RecipientCount { get; set; }
     [NotMapped] public int AcceptedCount { get; set; }
     [NotMapped] public int QueuedCount { get; set; }
@@ -218,6 +219,8 @@ public static class OvertimeDisplay
                     text = "Önceki bilgiler:\n" + SnapshotText(before) + "\n\n" + text;
                 return text;
             }
+            if (json.RootElement.TryGetProperty("FullName", out var person) && json.RootElement.TryGetProperty("Intervals", out _))
+                return $"Personel: {person.GetString()}\n{SnapshotText(json.RootElement)}";
             if (json.RootElement.TryGetProperty("Reason", out var reason))
                 return reason.GetString() ?? "";
         }

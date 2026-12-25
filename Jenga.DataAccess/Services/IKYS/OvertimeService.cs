@@ -374,6 +374,23 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
                     .OrderByDescending(x => x.StartDate).ToListAsync(cancellationToken),
                 Deliveries = deliveryRows.Select(x => x.Delivery).ToList()
             };
+            if (scope == "delegated" && result.Periods.Count > 0 && result.DelegatedPeople.Count > 0)
+            {
+                // The date filter can cover only part of a period. The report covers the full period.
+                var personIds = result.DelegatedPeople.Select(p => p.Id).ToList();
+                var matches = await (from period in ActivePeriods(db)
+                    where period.EndDate >= start.Date && period.StartDate <= end.Date
+                    from entry in db.OvertimeEntries
+                    where personIds.Contains(entry.PersonelId) &&
+                        entry.WorkDate >= period.StartDate && entry.WorkDate <= period.EndDate
+                    select new { PeriodId = period.Id, entry.PersonelId }).Distinct().ToListAsync(cancellationToken);
+                var peopleByPeriod = matches.ToLookup(x => x.PeriodId, x => x.PersonelId);
+                foreach (var period in result.Periods)
+                {
+                    var ids = peopleByPeriod[period.Id].ToHashSet();
+                    period.DelegatedReportPeople = result.DelegatedPeople.Where(p => ids.Contains(p.Id)).ToList();
+                }
+            }
             if (scope == "hr")
             {
                 var periodIds = result.Periods.Select(p => p.Id).ToList();
@@ -420,14 +437,15 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
             return result;
         }, cancellationToken);
 
-    private static async Task EnsureOpen(ApplicationDbContext db, int unitId, DateTime date, CancellationToken ct)
+    private static async Task<int?> EnsureOpen(ApplicationDbContext db, int unitId, DateTime date, CancellationToken ct)
     {
         var period = await ActivePeriods(db).Where(x => x.StartDate <= date && x.EndDate >= date).SingleOrDefaultAsync(ct);
-        if (period is null) return;
+        if (period is null) return null;
         Require(period.Status == OvertimePeriodStatus.Collecting, "Bu tarih imzaya çıkarılmış veya kesinleşmiş bir döneme ait.");
         var delivery = await db.OvertimeDeliveries.SingleOrDefaultAsync(x => x.PeriodId == period.Id && x.UnitId == unitId, ct);
         Require(delivery is not null, "Birim bu dönemin kapsamında değil. İK ile görüşün.");
         Require(delivery!.Status == OvertimeDeliveryStatus.Requested, "Birim çizelgesi imzaya çıkarıldı. Değişiklik için İK'nın birimi yeniden açması gerekir.");
+        return period.Id;
     }
 
     public Task<Result<int>> SaveEntryAsync(OvertimeEntryInput input, CancellationToken cancellationToken = default)
@@ -608,12 +626,13 @@ public sealed class OvertimeService(IDbContextFactory<ApplicationDbContext> fact
         => Run(true, async (db, actor) =>
         {
             var entry = await db.OvertimeEntries.Include(x => x.Intervals)
-                .SingleOrDefaultAsync(x => x.Id == entryId && x.PersonelId == actor.Id, cancellationToken);
+                .SingleOrDefaultAsync(x => x.Id == entryId &&
+                    (x.PersonelId == actor.Id || DelegatedPersonIds(db, actor).Contains(x.PersonelId)), cancellationToken);
             Require(entry is not null, "Kayıt bulunamadı.");
             CheckVersion(entry!.Version, version);
             Require(entry.Status == OvertimeEntryStatus.Draft && entry.PeriodId is null, "Yalnızca çizelgeye alınmamış taslak kayıtlar silinebilir.");
-            await EnsureOpen(db, entry.UnitId, entry.WorkDate, cancellationToken);
-            Audit(db, "Taslak silindi", JsonSerializer.Serialize(EntrySnapshot(entry)), entry.Id);
+            var periodId = await EnsureOpen(db, entry.UnitId, entry.WorkDate, cancellationToken);
+            Audit(db, "Taslak silindi", JsonSerializer.Serialize(EntrySnapshot(entry)), entry.Id, periodId);
             db.OvertimeEntries.Remove(entry);
             return true;
         }, cancellationToken);
