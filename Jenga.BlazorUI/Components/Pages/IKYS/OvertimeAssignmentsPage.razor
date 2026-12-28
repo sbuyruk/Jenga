@@ -5,6 +5,7 @@
 @using Jenga.Models.IKYS
 @inject IOvertimeService Overtime
 @inject IToastService ToastService
+@inject IJSRuntime JS
 
 <PageTitle>Alternatif Amirlik Tanımları</PageTitle>
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -21,23 +22,38 @@
 @if (_data is not null)
 {
     <fieldset disabled="@_busy">
-        <section class="card mb-4">
-            <div class="card-header fw-semibold">@(_id == 0 ? "Yeni tanım" : "Tanımı düzenle") · Fazla mesai</div>
+        @{ RenderFragment form = @<section class="card">
+            <div class="card-header d-flex align-items-center justify-content-between">
+                <h2 id="assignment-title" class="h6 mb-0" tabindex="-1">@(_id == 0 ? "Yeni tanım" : "Tanımı düzenle") · Fazla mesai</h2>
+                @if (_id != 0)
+                {
+                    <button type="button" class="btn-close" aria-label="Kapat" @onclick="ResetForm"></button>
+                }
+            </div>
             <div class="card-body">
                 <div class="row g-3">
                     <div class="col-lg-5">
-                        <label class="form-label" for="assignment-person">Personel</label>
                         @if (_id == 0)
                         {
+                            <label class="form-label" for="assignment-person">Personel</label>
                             <input class="form-control mb-2" aria-label="Personel ara" placeholder="Ad, soyad veya sicil ile ara" @bind="_search" @bind:event="oninput" @bind:after="ClearPerson" />
+                            <select class="form-select" id="assignment-person" @bind="_person" @bind:after="ClearUnit">
+                                <option value="0">Personel seçin</option>
+                                @foreach (var p in _data.People.Where(p => Matches(p.Name, p.SicilNo, _search)))
+                                {
+                                    <option value="@p.Id">@p.Name · @p.SicilNo</option>
+                                }
+                            </select>
                         }
-                        <select class="form-select" id="assignment-person" disabled="@(_id != 0)" @bind="_person" @bind:after="ClearUnit">
-                            <option value="0">Personel seçin</option>
-                            @foreach (var p in _data.People.Where(p => Matches(p.Name, p.SicilNo, _search)))
+                        else if (_editing is { } selected)
+                        {
+                            <div class="form-label">Personel</div>
+                            <strong>@selected.Person · @selected.SicilNo</strong>
+                            @if (Person?.UnitId == null)
                             {
-                                <option value="@p.Id">@p.Name · @p.SicilNo</option>
+                                <div class="text-danger">Personelin aktif iş ve kadro bilgilerini kontrol edin.</div>
                             }
-                        </select>
+                        }
                         @if (Person != null) { <div class="form-text">Kadro birimi · @(Person.UnitName ?? "Tanımsız")</div> }
                     </div>
                     <div class="col-lg-7">
@@ -49,7 +65,14 @@
                                 <option value="@u.Id">@u.Name · @u.Manager</option>
                             }
                         </select>
-                        <div class="form-text">Amir değiştiğinde yeni onaylar birimin güncel amirine gider.</div>
+                        @if (_editing != null && _unit == 0)
+                        {
+                            <div class="text-danger">@_editing.Unit artık uygun değil. Geçerli bir onay birimi seçin.</div>
+                        }
+                        else
+                        {
+                            <div class="form-text">Amir değiştiğinde yeni onaylar birimin güncel amirine gider.</div>
+                        }
                     </div>
                     <div class="col-md-3">
                         <label class="form-label" for="assignment-start">Başlangıç</label>
@@ -65,14 +88,25 @@
                         <input class="form-control" id="assignment-note" maxlength="500" placeholder="Örn. Makam şoförü görevlendirmesi" @bind="_note" />
                     </div>
                 </div>
-                <p class="small mt-3">Çalışma tarihi esas alınır. Taslak, düzeltme ve onay bekleyen kayıtların birimi güncellenir. Onaylanmış ve reddedilmiş kayıtlar korunur.</p>
-                <button class="btn btn-primary" disabled="@(_unit == 0 || Person?.UnitId == null || _start == default || _end < _start)" @onclick="SaveAsync">
+                <p class="small mt-3">Mesainin yapıldığı gün geçerlilik aralığında olmalıdır. Taslak, düzeltme ve onay bekleyen kayıtların birimi güncellenir. Onaylanmış ve reddedilmiş kayıtlar korunur.</p>
+                @if (_error != null) { <div class="alert alert-danger" role="alert">@_error</div> }
+                <button type="button" class="btn btn-primary" disabled="@(_unit == 0 || Person?.UnitId == null || _start == default || _end < _start)" @onclick="SaveAsync">
                     @(_id == 0 ? "Tanımı Kaydet" : "Değişiklikleri Kaydet")
                 </button>
-                <button class="btn btn-outline-secondary ms-2" @onclick="ResetForm">Vazgeç</button>
+                <button type="button" class="btn btn-outline-secondary ms-2" @onclick="ResetForm">Vazgeç</button>
                 @if (_end < _start) { <span class="text-danger ms-2">Bitiş tarihi başlangıçtan önce olamaz.</span> }
             </div>
-        </section>
+        </section>; }
+        @if (_editing == null)
+        {
+            <div class="mb-4">@form</div>
+        }
+        else
+        {
+            <dialog @ref="_dialog" aria-labelledby="assignment-title" class="p-0 border-0 rounded-3 shadow">
+                @form
+            </dialog>
+        }
         <div class="d-flex flex-wrap align-items-center gap-3 mb-2">
             <h5 class="mb-0">Tanımlar</h5>
             <input class="form-control w-auto" aria-label="Tanımlarda ara" placeholder="Personel veya sicil ara" @bind="_filter" @bind:event="oninput" />
@@ -104,7 +138,7 @@
                             }
                             else if (a.IsActive)
                             {
-                                <button class="btn btn-sm btn-outline-primary" @onclick="() => Edit(a)">Düzenle</button>
+                                <button type="button" class="btn btn-sm btn-outline-primary" aria-haspopup="dialog" @onclick="() => Edit(row)">Düzenle</button>
                                 <button class="btn btn-sm btn-outline-danger" @onclick="() => _remove = a.Id">Kaldır</button>
                             }
                         </td>
@@ -120,7 +154,12 @@
 @code {
     private AssignmentAdminData? _data;
     private bool _busy = true, _history;
-    private int _id, _person, _unit, _remove;
+    private AssignmentRow? _editing;
+    private int _id => _editing?.Assignment.Id ?? 0;
+    private int _person, _unit, _remove;
+    private string? _error;
+    private ElementReference _dialog;
+    private bool _openDialog;
     private string _search = "", _filter = "", _note = "";
     private DateTime _start = DateTime.Today;
     private DateTime? _end;
@@ -137,6 +176,11 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (firstRender) { await LoadAsync(); StateHasChanged(); }
+        if (_openDialog && _editing != null)
+        {
+            _openDialog = false;
+            await JS.InvokeVoidAsync("openJengaDialog", _dialog);
+        }
     }
 
     private async Task LoadAsync()
@@ -154,12 +198,15 @@
 
     private void ClearPerson() { _person = 0; ClearUnit(); }
     private void ClearUnit() => _unit = 0;
-    private void ResetForm() => Edit(new AlternativeUnit { StartDate = DateTime.Today });
-    private void Edit(AlternativeUnit a)
+    private void ResetForm() => Edit(null);
+    private void Edit(AssignmentRow? row)
     {
+        _editing = row;
+        _openDialog = row != null;
+        _error = null;
+        var a = row?.Assignment ?? new AlternativeUnit { StartDate = DateTime.Today };
         _search = "";
         _remove = 0;
-        _id = a.Id;
         _person = a.PersonelId;
         _unit = _data!.Units.Any(u => u.Id == a.UnitId && Eligible(u)) ? a.UnitId : 0;
         _start = a.StartDate;
@@ -175,7 +222,12 @@
         {
             var result = remove.HasValue ? await Overtime.RemoveAssignmentAsync(remove.Value)
                 : await Overtime.SaveAssignmentAsync(new(_id, _person, _unit, _start, _end, _note));
-            if (!result.IsSuccess) { ToastService.ShowError(result.Error.Message, 6000); return; }
+            if (!result.IsSuccess)
+            {
+                if (_editing != null) _error = result.Error.Message;
+                else ToastService.ShowError(result.Error.Message, 6000);
+                return;
+            }
             var message = remove.HasValue ? "Tanım kaldırıldı." : "Tanım kaydedildi.";
             ToastService.ShowSuccess($"{message} Onay birimi değişen mesai kaydı sayısı: {result.Value}");
             await LoadAsync();

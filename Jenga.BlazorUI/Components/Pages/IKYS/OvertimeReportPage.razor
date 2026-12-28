@@ -175,12 +175,13 @@
                         <tfoot><tr><th colspan="2">GENEL TOPLAM</th><td>@OvertimeDisplay.Duration(person.Sum(x => x.Intervals.Sum(i => i.EndMinute - i.StartMinute)))</td><td>@OvertimeDisplay.Duration(person.Sum(x => OvertimeCalculator.NetMinutes(x.WorkDate, x.Intervals, _report.PublicHolidays, _report.PublicHolidayStartMinutes)))</td><td colspan="2"></td></tr></tfoot>
                     </table>
                     <div class="ot-signatures">
-                        @if (_report.DelegateName is not null)
+                        @if (_report.ShowDelegateSignature(signatures))
                         {
                             <div><strong>@_report.DelegateName</strong><br />@_report.DelegateDuty</div>
                         }
                         <div><strong>@signatures.ManagerName</strong><br />@signatures.ManagerDuty</div>
-                        @if (!string.IsNullOrWhiteSpace(signatures.DeputyGeneralManagerName))
+                        @if (!string.IsNullOrWhiteSpace(signatures.DeputyGeneralManagerName) &&
+                             (signatures.ManagerId == null || signatures.ManagerId != signatures.DeputyGeneralManagerId))
                         {
                             <div><strong>@signatures.DeputyGeneralManagerName</strong><br />Genel Müdür Yardımcısı</div>
                         }

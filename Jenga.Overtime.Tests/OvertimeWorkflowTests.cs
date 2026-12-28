@@ -1848,6 +1848,39 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
     }
 
     [Fact]
+    public async Task BackdatingAssignmentMovesPendingReviewFromHomeToAlternativeManager()
+    {
+        var seed = await Reset();
+        var target = await AddApprovalUnit();
+        var hr = Service("hr", true);
+        var home = Service("manager");
+        var alternate = Service("other");
+        var alternateId = await PersonId("other");
+        Success(await hr.SetDelegationsAsync(alternateId, [seed.Worker], []));
+        var input = new AssignmentInput(0, seed.Worker, target, Monday.AddDays(1), null, null);
+        Success(await hr.SaveAssignmentAsync(input));
+        Success(await Service("worker").SaveEntryAsync(Input(Monday)));
+        var pending = Assert.Single(Success(await home.GetPendingReviewsAsync()).Entries);
+        Assert.Empty(Success(await alternate.GetPendingReviewsAsync()).Entries);
+        Assert.False(Assert.Single(Success(await alternate.LoadAsync("delegated", Monday, Monday)).Entries).AwaitingMyReview);
+        var id = Assert.Single(Success(await hr.GetAssignmentsAsync()).Rows).Assignment.Id;
+        Assert.Equal(1, Success(await hr.SaveAssignmentAsync(input with { Id = id, StartDate = Monday })));
+        Assert.Empty(Success(await home.GetPendingReviewsAsync()).Entries);
+        var routed = Assert.Single(Success(await alternate.GetPendingReviewsAsync()).Entries);
+        Assert.Equal(pending.Id, routed.Id);
+        Assert.Equal(target, routed.ApprovalUnitId);
+        Assert.True(Assert.Single(Success(await alternate.LoadAsync("delegated", Monday, Monday)).Entries).AwaitingMyReview);
+        Assert.Equal(routed.Id, Assert.Single(Success(await alternate.LoadAsync("team", Monday, Monday)).Entries).Id);
+        Assert.False((await home.ReviewAsync(routed.Id, routed.Version, OvertimeEntryStatus.Approved, "")).IsSuccess);
+        Success(await alternate.ReviewAsync(routed.Id, routed.Version, OvertimeEntryStatus.Approved, ""));
+        var period = Success(await CreatePeriod(hr, "Dönem", Monday, Monday.AddDays(6), Monday.AddDays(8)));
+        var report = Success(await alternate.GetReportAsync(period, null, seed.Worker));
+        Assert.Equal(alternateId, report.DelegatePersonelId);
+        Assert.Equal(alternateId, report.UnitSignatures[target].ManagerId);
+        Assert.False(report.ShowDelegateSignature(report.UnitSignatures[target]));
+    }
+
+    [Fact]
     public async Task AssignmentCannotMoveOpenEntriesIntoFrozenChartAndRollsBack()
     {
         var seed = await Reset();
