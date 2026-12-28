@@ -20,6 +20,7 @@ public sealed class OvertimeEntry : BaseModel
     public int? ApprovalUnitId { get; set; }
     [MaxLength(200)] public string? ApprovalUnitName { get; set; }
     [NotMapped] public int EffectiveUnitId => ApprovalUnitId ?? UnitId;
+    [NotMapped] public bool AwaitingMyReview { get; set; }
     [Column(TypeName = "date")] public DateTime WorkDate { get; set; }
     [MaxLength(200)] public string FullName { get; set; } = "";
     public int SicilNo { get; set; }
@@ -195,14 +196,29 @@ public sealed class OvertimeReport
     public bool IsPreview { get; set; }
     public string Reference { get; set; } = "";
     public Dictionary<int, OvertimeUnitSignatures> UnitSignatures { get; set; } = [];
+    public int? DelegatePersonelId { get; set; }
     public string? DelegateName { get; set; }
     public string? DelegateDuty { get; set; }
     public string PersonnelDirectorName { get; set; } = "Personel ve İdari İşler Direktörü tanımlanmamış";
     public string? SummaryDeputyGeneralManagerName { get; set; }
+
+    public bool ShowDelegateSignature(OvertimeUnitSignatures signatures)
+    {
+        if (string.IsNullOrWhiteSpace(DelegateName)) return false;
+        if (DelegatePersonelId.HasValue && DelegatePersonelId == signatures.DeputyGeneralManagerId) return false;
+        if (DelegatePersonelId.HasValue && signatures.ManagerId.HasValue)
+            return DelegatePersonelId != signatures.ManagerId;
+
+        // Older reports may only carry the printed name and duty.
+        return !string.Equals(DelegateName.Trim(), signatures.ManagerName.Trim(), StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(DelegateDuty?.Trim(), signatures.ManagerDuty.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
 }
 
 public sealed class OvertimeUnitSignatures
 {
+    public int? ManagerId { get; set; }
+    public int? DeputyGeneralManagerId { get; set; }
     public string ManagerName { get; set; } = "Birim yöneticisi tanımlanmamış";
     public string ManagerDuty { get; set; } = "Birim Yöneticisi";
     public string? DeputyGeneralManagerName { get; set; }

@@ -382,6 +382,17 @@ public sealed partial class OvertimeService(IDbContextFactory<ApplicationDbConte
                     .OrderByDescending(x => x.StartDate).ToListAsync(cancellationToken),
                 Deliveries = deliveryRows.Select(x => x.Delivery).ToList()
             };
+            if (actor.IsManager && scope is "delegated" or "hr")
+            {
+                var pendingIds = result.Entries.Where(e => e.Status == OvertimeEntryStatus.Pending && e.PeriodId == null)
+                    .Select(e => e.Id).ToList();
+                if (pendingIds.Count > 0)
+                {
+                    var mine = await PendingReviews(db, actor).Where(e => pendingIds.Contains(e.Id))
+                        .Select(e => e.Id).ToHashSetAsync(cancellationToken);
+                    foreach (var entry in result.Entries) entry.AwaitingMyReview = mine.Contains(entry.Id);
+                }
+            }
             if (scope == "delegated" && result.Periods.Count > 0 && result.DelegatedPeople.Count > 0)
             {
                 // The date filter can cover only part of a period. The report covers the full period.
@@ -1039,10 +1050,14 @@ public sealed partial class OvertimeService(IDbContextFactory<ApplicationDbConte
                 var unitIds = list.Select(x => x.EffectiveUnitId).Distinct().ToList();
                 var frozen = await db.OvertimeDeliveries.AsNoTracking().Where(d => d.PeriodId == periodId &&
                     unitIds.Contains(d.UnitId) && d.Status != OvertimeDeliveryStatus.Requested && d.SignaturesJson != null)
-                    .Select(d => new { d.UnitId, d.SignaturesJson }).ToListAsync(cancellationToken);
+                    .Select(d => new { d.UnitId, d.ManagerId, d.SignaturesJson }).ToListAsync(cancellationToken);
                 result.UnitSignatures = await ReportSignaturesAsync(db, unitIds.Except(frozen.Select(d => d.UnitId)).ToList(), cancellationToken);
                 foreach (var item in frozen)
-                    result.UnitSignatures[item.UnitId] = JsonSerializer.Deserialize<OvertimeUnitSignatures>(item.SignaturesJson!)!;
+                {
+                    var signatures = JsonSerializer.Deserialize<OvertimeUnitSignatures>(item.SignaturesJson!)!;
+                    signatures.ManagerId ??= item.ManagerId;
+                    result.UnitSignatures[item.UnitId] = signatures;
+                }
             }
             else
             {
@@ -1066,6 +1081,7 @@ public sealed partial class OvertimeService(IDbContextFactory<ApplicationDbConte
             }
             if (isDelegatedReport)
             {
+                result.DelegatePersonelId = actor.Id;
                 result.DelegateName = actor.FullName;
                 var info = await db.IsBilgileri_Table.AsNoTracking().Where(x => x.PersonelId == actor.Id)
                     .Select(x => new
@@ -1190,6 +1206,7 @@ public sealed partial class OvertimeService(IDbContextFactory<ApplicationDbConte
             if (!units.TryGetValue(unitId, out var unit)) continue;
             if (unit.AmirId.HasValue && managers.TryGetValue(unit.AmirId.Value, out var manager))
             {
+                signatures.ManagerId = manager.Id;
                 signatures.ManagerName = manager.Name.Trim();
                 signatures.ManagerDuty = !string.IsNullOrWhiteSpace(manager.Duty) ? manager.Duty
                     : !string.IsNullOrWhiteSpace(manager.Title) ? manager.Title : "Birim Yöneticisi";
@@ -1201,6 +1218,7 @@ public sealed partial class OvertimeService(IDbContextFactory<ApplicationDbConte
                 if (parent.AmirId.HasValue && managers.TryGetValue(parent.AmirId.Value, out var superior) &&
                     (IsDeputyGeneralManager(parent.Adi) || IsDeputyGeneralManager(superior.Duty) || IsDeputyGeneralManager(superior.Title)))
                 {
+                    signatures.DeputyGeneralManagerId = superior.Id;
                     signatures.DeputyGeneralManagerName = superior.Name.Trim();
                     break;
                 }

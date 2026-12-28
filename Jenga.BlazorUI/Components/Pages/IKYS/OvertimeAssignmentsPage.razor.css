@@ -1,0 +1,11 @@
+dialog {
+    width: min(54rem, calc(100% - 2rem));
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+    background: var(--theme-card-bg);
+    color: var(--theme-text);
+}
+
+dialog::backdrop {
+    background: rgb(15 26 45 / 46%);
+}

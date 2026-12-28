@@ -20,6 +20,72 @@ namespace Jenga.BlazorUI.Tests;
 public sealed class OvertimeReportTests
 {
     [Fact]
+    public async Task EditAssignmentOpensPrefilledDialogAndCancelReturnsToNewAssignment()
+    {
+        await using var provider = new ServiceCollection().AddLogging().BuildServiceProvider();
+        await using var renderer = new TestRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var page = new OvertimeAssignmentsPage();
+            var assignment = new AlternativeUnit { Id = 10, PersonelId = 7, UnitId = 3, IsActive = true,
+                StartDate = new(2026, 12, 20), EndDate = new(2026, 12, 25), Aciklama = "Makam şoförü" };
+            var row = new AssignmentRow(assignment, "Ali Test", 42, "İdari İşler", "Özel Kalem");
+            var data = new AssignmentAdminData([new(7, row.Person, 42, 1, row.HomeUnit)],
+                [new(3, row.Unit, 8, "Amir Test")], [row]);
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(OvertimeAssignmentsPage);
+            type.GetField("_data", flags)!.SetValue(page, data);
+            type.GetField("_busy", flags)!.SetValue(page, false);
+            type.GetField("_history", flags)!.SetValue(page, true);
+            var root = renderer.BeginRenderingComponent(page, ParameterView.Empty);
+            await root.QuiescenceTask;
+            string Html() => WebUtility.HtmlDecode(root.ToHtmlString());
+            Assert.Contains("Düzenle", Html());
+            Assert.DoesNotContain("<dialog", Html());
+            type.GetMethod("Edit", flags)!.Invoke(page, [row]);
+            await page.SetParametersAsync(ParameterView.Empty);
+            var dialog = Regex.Match(Html(), "<dialog.*?</dialog>", RegexOptions.Singleline).Value;
+            Assert.Contains("Tanımı düzenle", dialog);
+            Assert.Contains("Ali Test · 42", dialog);
+            Assert.Matches("<option[^>]*selected[^>]*>Özel Kalem · Amir Test", dialog);
+            Assert.Contains("value=\"2026-12-20\"", dialog);
+            Assert.Contains("value=\"2026-12-25\"", dialog);
+            Assert.Contains("Makam şoförü", dialog);
+            Assert.DoesNotMatch("<button[^>]*disabled[^>]*>\\s*Değişiklikleri Kaydet", dialog);
+            type.GetMethod("ResetForm", flags)!.Invoke(page, null);
+            await page.SetParametersAsync(ParameterView.Empty);
+            Assert.DoesNotContain("<dialog", Html());
+            Assert.Contains("Yeni tanım", Html());
+        });
+    }
+
+    [Fact]
+    public async Task ManagerTableOffersApprovalForPendingAlternativeUnitEntryOnly()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton(DispatchProxy.Create<IOvertimeService, UnusedService>());
+        services.AddSingleton<IToastService, ToastService>();
+        services.AddSingleton<IJSRuntime, TestJs>();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new TestRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var entries = new List<OvertimeEntry>
+            {
+                new() { Id = 1, UnitId = 1, ApprovalUnitId = 3, ApprovalUnitName = "Özel Kalem", Status = OvertimeEntryStatus.Pending },
+                new() { Id = 2, UnitId = 1, ApprovalUnitId = 3, Status = OvertimeEntryStatus.Approved },
+                new() { Id = 3, UnitId = 1, ApprovalUnitId = 3, Status = OvertimeEntryStatus.Pending, PeriodId = 5 }
+            };
+            var root = renderer.BeginRenderingComponent(new OvertimeManagerTable(), ParameterView.FromDictionary(
+                new Dictionary<string, object?> { [nameof(OvertimeManagerTable.Entries)] = entries }));
+            await root.QuiescenceTask;
+            var html = WebUtility.HtmlDecode(root.ToHtmlString());
+            Assert.Contains("Onay birimi: Özel Kalem", html);
+            Assert.Single(Regex.Matches(html, ">Onayla</button>"));
+        });
+    }
+
+    [Fact]
     public async Task DelegatedDeleteIsOnlyOfferedForUnissuedDraftsAndConfirmsPersonAndDate()
     {
         var services = new ServiceCollection().AddLogging();
@@ -360,6 +426,28 @@ public sealed class OvertimeReportTests
             Assert.Contains("Genel Müdür Yardımcısı", html);
         }
         else Assert.DoesNotContain("Genel Müdür Yardımcısı", html);
+    }
+
+    [Theory]
+    [InlineData(8, 8, 1)]
+    [InlineData(8, 9, 2)]
+    [InlineData(null, null, 1)]
+    public async Task DelegatedChartPrintsOneSignatureForSameManagerAndKeepsDistinctPeopleWithSameName(
+        int? delegateId, int? managerId, int expectedCount)
+    {
+        var date = new DateTime(2026, 12, 17);
+        var report = new OvertimeReport
+        {
+            Period = new() { StartDate = date, EndDate = date },
+            DelegatePersonelId = delegateId, DelegateName = "Amir Test", DelegateDuty = "Özel Kalem Müdürü",
+            Entries = [new() { PersonelId = 93, UnitId = 1, ApprovalUnitId = 2, WorkDate = date }],
+            UnitSignatures = { [2] = new() { ManagerId = managerId, ManagerName = "Amir Test",
+                ManagerDuty = "Özel Kalem Müdürü", DeputyGeneralManagerId = 12, DeputyGeneralManagerName = "Üst Test" } }
+        };
+        var html = await RenderAsync(report, 1);
+        Assert.Equal(expectedCount, Regex.Matches(html, "Amir Test").Count);
+        Assert.Equal(expectedCount, Regex.Matches(html, "Özel Kalem Müdürü").Count);
+        Assert.Single(Regex.Matches(html, "Üst Test"));
     }
 
     [Fact]

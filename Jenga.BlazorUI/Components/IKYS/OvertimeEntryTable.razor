@@ -32,7 +32,8 @@
             </HeaderTemplate>
             <RowTemplate Context="entry">
                 <td>@entry.FullName<div class="small text-muted">@entry.UnitName</div>
-                    @if (entry.ApprovalUnitId.HasValue) { <div class="small">Onay birimi: @entry.ApprovalUnitName</div> }
+                    @if (entry.ApprovalUnitId.HasValue || entry.Status == OvertimeEntryStatus.Pending)
+                    { <div class="small">Onay birimi: @(entry.ApprovalUnitName ?? entry.UnitName)</div> }
                 </td>
                 <td>@entry.WorkDate.ToString("dd.MM.yyyy")</td>
                 <td>@string.Join(" / ", entry.Intervals.OrderBy(x => x.StartMinute).Select(IntervalText))</td>
@@ -54,6 +55,10 @@
                         @if (entry.Status == OvertimeEntryStatus.Pending)
                         {
                             @if (OnApprove.HasDelegate) { <button class="btn btn-sm btn-outline-success" disabled="@IsBusy" @onclick="() => OnApprove.InvokeAsync(entry)">Onayla</button> }
+                            else if (entry.AwaitingMyReview)
+                            {
+                                <a class="btn btn-sm btn-outline-success" href="/ikys/pending-approvals">Onay ekranına git</a>
+                            }
                             @if (OnReject.HasDelegate) { <button class="btn btn-sm btn-outline-danger" disabled="@IsBusy" @onclick="() => OnReject.InvokeAsync(entry)">Reddet</button> }
                         }
                         @if (OnCorrection.HasDelegate && entry.Status is OvertimeEntryStatus.Pending or OvertimeEntryStatus.Approved)
