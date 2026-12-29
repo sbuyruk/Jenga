@@ -353,7 +353,19 @@
                         <!-- Yıl Bazında Bar Chart -->
                         <div class="col-12">
                             <div class="card shadow-sm">
-                                <div class="card-header"><strong><i class="bi bi-calendar3 me-1"></i>Yıl Bazında Bağış Adedi (Son 15 Yıl)</strong></div>
+                                <div class="card-header d-flex align-items-center justify-content-between flex-wrap gap-2">
+                                    <strong><i class="bi bi-calendar3 me-1"></i>Yıl Bazında Bağış Adedi</strong>
+                                    <div class="btn-group btn-group-sm" role="group" aria-label="Bağış grafiği dönemi">
+                                        @foreach (var yilSayisi in YilSecenekleri)
+                                        {
+                                            <button type="button" class="btn btn-outline-primary @(_secilenYilSayisi == yilSayisi ? "active" : "")"
+                                                    aria-pressed="@(_secilenYilSayisi == yilSayisi ? "true" : "false")"
+                                                    @onclick="() => YilSayisiSec(yilSayisi)">
+                                                Son @yilSayisi Yıl
+                                            </button>
+                                        }
+                                    </div>
+                                </div>
                                 <div class="card-body p-0" style="height:300px;">
                                     <GenericChart TItem="ChartItem"
                                                   Items="_yilBazindaItems"
@@ -1098,6 +1110,8 @@
     private readonly List<YasGrubu> _yasGruplari = [];
 
     // ── UI Durum ─────────────────────────────────────────────────
+    private static readonly int[] YilSecenekleri = [3, 5, 10];
+    private int _secilenYilSayisi = 10;
     private bool _isLoading;
     private bool _loadFailed;
     private bool _isMeslekOpen = true;
@@ -1244,11 +1258,17 @@
         }
     }
 
+    private void YilSayisiSec(int yilSayisi)
+    {
+        _secilenYilSayisi = yilSayisi;
+        PrepareYilBazindaChart();
+    }
+
     private void PrepareYilBazindaChart()
     {
         _yilBazindaItems.Clear();
         var currentYear = DateTime.Now.Year;
-        var startYear   = currentYear - 14;
+        var startYear   = currentYear - _secilenYilSayisi + 1;
 
         var yearCounts = _bagislar
             .Where(x => x.BagisYili.HasValue && x.BagisYili.Value >= startYear && x.BagisYili.Value <= currentYear)
