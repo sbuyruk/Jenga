@@ -366,11 +366,12 @@
                                         }
                                     </div>
                                 </div>
-                                <div class="card-body p-0" style="height:300px;">
-                                    <GenericChart TItem="ChartItem"
+                                <div class="card-body p-0 db-yillik-bagis" style="height:300px;">
+                                    <GenericChart TItem="ChartItem" @key="_yilBazindaItems"
                                                   Items="_yilBazindaItems"
                                                   LabelSelector="@(x => x.Label)"
                                                   ValueSelector="@(x => x.Value)"
+                                                  TooltipExtraSelector="@(x => x.TooltipExtra)"
                                                   Title="Yıllık Bağış Adedi"
                                                   SeriesName="Bağış"
                                                   Type="GenericChart<ChartItem>.GenericChartType.Bar"
@@ -408,7 +409,7 @@
                                                 @{
                                                     var enDegerli = _bagislar
                                                         .Where(x => x.Envanterde && x.TasinmazId.HasValue)
-                                                        .Select(x => new { Bagis = x, Tasinmaz = _tasinmazlar.FirstOrDefault(t => t.Id == x.TasinmazId!.Value) })
+                                                        .Select(x => new { Bagis = x, Tasinmaz = _tasinmazlarById.GetValueOrDefault(x.TasinmazId!.Value) })
                                                         .Where(x => x.Tasinmaz != null)
                                                         .Select(x => new
                                                         {
@@ -468,7 +469,7 @@
                                             <tbody>
                                                 @foreach (var b in _bagislar.Where(x => x.Envanterde && x.BagisYili.HasValue).OrderByDescending(x => x.BagisYili).ThenByDescending(x => x.BagisTarihi).Take(10))
                                                 {
-                                                    var tasinmaz = b.TasinmazId.HasValue ? _tasinmazlar.FirstOrDefault(t => t.Id == b.TasinmazId.Value) : null;
+                                                    var tasinmaz = b.TasinmazId is int id ? _tasinmazlarById.GetValueOrDefault(id) : null;
                                                     var piyasa   = tasinmaz?.YaklasikPiyasaDegeri ?? 0m;
                                                     var rayic    = tasinmaz?.TahminiRayicDegeri   ?? 0m;
                                                     <tr>
@@ -1085,7 +1086,7 @@
     // ── Veri ────────────────────────────────────────────────────
     private List<TasinmazBagisci> _bagiscilar  = [];
     private List<Bagis>           _bagislar    = [];
-    private List<Tasinmaz>        _tasinmazlar = [];
+    private Dictionary<int, Tasinmaz> _tasinmazlarById = [];
     private List<Il>              _iller       = [];
     private List<Bolge>           _bolgeler    = [];
     private List<Vasiyetci>       _vasiyetciler = [];
@@ -1101,7 +1102,7 @@
 
     // ── Grafik verileri ─────────────────────────────────────────
     private readonly List<ChartItem> _topBagisciItems  = [];
-    private readonly List<ChartItem> _yilBazindaItems  = [];
+    private List<ChartItem> _yilBazindaItems = [];
     private readonly List<ChartItem> _bolgeDagilimItems = [];
     private readonly List<ChartItem> _vasiyetDurumuItems = [];
     private readonly List<ChartItem> _yakinlikItems      = [];
@@ -1183,7 +1184,7 @@
             _taahhutler   = t4.Result.IsSuccess ? t4.Result.Value : new();
             _talepler     = t5.Result.IsSuccess ? t5.Result.Value : new();
             _yakinlar     = t6.Result.IsSuccess ? t6.Result.Value : new();
-            _tasinmazlar  = t7.Result.IsSuccess ? t7.Result.Value : new();
+            _tasinmazlarById = t7.Result.IsSuccess ? t7.Result.Value.ToDictionary(t => t.Id) : [];
             _iller        = t8.Result.IsSuccess ? t8.Result.Value : new();
             _bolgeler     = t9.Result.IsSuccess ? t9.Result.Value : new();
 
@@ -1216,16 +1217,15 @@
     private List<(string? BagisciAdi, Tasinmaz Tasinmaz)> GetCurrentYearDonations()
     {
         var currentYear = DateTime.Today.Year;
-        var tasinmazlarById = _tasinmazlar.ToDictionary(x => x.Id);
         var bagisciAdlari = _bagiscilar.ToDictionary(b => b.Id,
             b => b.Gizli == true ? "***" : $"{b.Adi?.Trim()} {b.Soyadi?.Trim()}".Trim());
 
         return _bagislar
             .Where(b => (b.BagisYili == currentYear || b.BagisTarihi?.Year == currentYear) &&
-                        b.TasinmazId.HasValue && tasinmazlarById.ContainsKey(b.TasinmazId.Value))
+                        b.TasinmazId.HasValue && _tasinmazlarById.ContainsKey(b.TasinmazId.Value))
             .OrderByDescending(b => b.BagisTarihi)
             .Select(b => (BagisciAdi: b.BagisciId is int id ? bagisciAdlari.GetValueOrDefault(id) : null,
-                          Tasinmaz: tasinmazlarById[b.TasinmazId!.Value]))
+                          Tasinmaz: _tasinmazlarById[b.TasinmazId!.Value]))
             .ToList();
     }
 
@@ -1266,24 +1266,55 @@
 
     private void PrepareYilBazindaChart()
     {
-        _yilBazindaItems.Clear();
+        _yilBazindaItems = [];
         var currentYear = DateTime.Now.Year;
         var startYear   = currentYear - _secilenYilSayisi + 1;
 
-        var yearCounts = _bagislar
+        var yillikBagislar = _bagislar
             .Where(x => x.BagisYili.HasValue && x.BagisYili.Value >= startYear && x.BagisYili.Value <= currentYear)
-            .GroupBy(x => x.BagisYili!.Value)
-            .ToDictionary(g => g.Key, g => g.Count());
+            .ToLookup(x => x.BagisYili!.Value);
 
         for (var yr = startYear; yr <= currentYear; yr++)
         {
+            var bagislar = yillikBagislar[yr];
             _yilBazindaItems.Add(new ChartItem
             {
                 Label = yr.ToString(),
-                Value = yearCounts.TryGetValue(yr, out var c) ? c : 0
+                Value = bagislar.Count(),
+                TooltipExtra = GetDegerlemeBilgisi(bagislar)
             });
         }
     }
+
+    private string? GetDegerlemeBilgisi(IEnumerable<Bagis> bagislar)
+    {
+        // Aynı yıl birden fazla bağış kaydı olan taşınmazın değeri yalnızca bir kez toplanır.
+        var tasinmazlar = bagislar
+            .Where(b => b.TasinmazId.HasValue)
+            .Select(b => b.TasinmazId!.Value)
+            .Distinct()
+            .Select(id => _tasinmazlarById.GetValueOrDefault(id))
+            .OfType<Tasinmaz>()
+            .ToList();
+
+        if (tasinmazlar.Count == 0)
+            return null;
+
+        var beyan = tasinmazlar.Sum(t => t.EmlakBeyanDegeri ?? 0m);
+        var rayic = tasinmazlar.Sum(t => t.TahminiRayicDegeri ?? 0m);
+        var piyasa = tasinmazlar.Sum(t => t.YaklasikPiyasaDegeri ?? 0m);
+        var eksik = tasinmazlar.Count(t => t.YaklasikPiyasaDegeri is null or 0);
+        var bilgi = $"Emlak Beyan Değeri={FormatTutar(beyan)}\n" +
+                    $"Tahmini Rayiç Bedeli={FormatTutar(rayic)}\n" +
+                    $"Yaklaşık Piyasa Değeri={FormatTutar(piyasa)}";
+        if (eksik > 0)
+            bilgi += $"\n{FormatCount(eksik)} adet taşınmazın yaklaşık piyasa değeri belirlenmemiştir.";
+
+        return bilgi;
+    }
+
+    private static string FormatTutar(decimal tutar) =>
+        tutar == 0 ? "–" : $"{tutar.ToString("N0", TrCulture)} ₺";
 
     private void PrepareBolgeDagilimChart()
     {
@@ -1384,6 +1415,7 @@
     {
         public string  Label { get; set; } = "";
         public decimal Value { get; set; }
+        public string? TooltipExtra { get; set; }
     }
 
     private sealed record YasGrubu(string Etiket, int Adet);
