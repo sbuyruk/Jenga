@@ -143,7 +143,11 @@
     {
         BuildSeriesPoints();
         BuildPoints();
-        BuildOptions();
+
+        // ApexCharts sonraki tıklamalarda Options.Series kullanır. Otomatik güncelleme
+        // kapalıyken yeni seçenekler oluşturulursa bu seri tekrar doldurulmaz.
+        if (AutoUpdate || _chart is null)
+            BuildOptions();
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

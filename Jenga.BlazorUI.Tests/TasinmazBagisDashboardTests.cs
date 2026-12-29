@@ -5,6 +5,7 @@ using Jenga.BlazorUI.Components.Pages.TBYS;
 using Jenga.BlazorUI.Services.Common;
 using Jenga.Models.TBYS;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Xunit;
@@ -13,6 +14,34 @@ namespace Jenga.BlazorUI.Tests;
 
 public sealed class TasinmazBagisDashboardTests
 {
+    [Fact]
+    public void OtomatikGuncellemeKapaliyken_YenidenCizimGrafikSerisiniKorur()
+    {
+        var grafik = new GenericChart<int>();
+        ParameterView.FromDictionary(new Dictionary<string, object?>
+        {
+            [nameof(grafik.AutoUpdate)] = false,
+            [nameof(grafik.Items)] = new[] { 2025, 2026 },
+            [nameof(grafik.LabelSelector)] = (Func<int, string>)(yil => yil.ToString()),
+            [nameof(grafik.ValueSelector)] = (Func<int, decimal?>)(_ => 1)
+        }).SetParameterProperties(grafik);
+
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = grafik.GetType();
+        var parametreleriUygula = type.GetMethod("OnParametersSet", flags)!.CreateDelegate<Action>(grafik);
+        var chart = type.GetField("_chart", flags)!;
+        var options = type.GetField("_options", flags)!;
+        parametreleriUygula();
+        chart.SetValue(grafik, Activator.CreateInstance(chart.FieldType));
+        var ilkAyarlar = options.GetValue(grafik)!;
+        var seri = ilkAyarlar.GetType().GetProperty("Series")!;
+        var ilkSeri = Activator.CreateInstance(seri.PropertyType);
+        seri.SetValue(ilkAyarlar, ilkSeri);
+
+        parametreleriUygula();
+        Assert.Same(ilkSeri, seri.GetValue(options.GetValue(grafik)));
+    }
+
     [Theory]
     [InlineData(3)]
     [InlineData(5)]
@@ -63,6 +92,19 @@ public sealed class TasinmazBagisDashboardTests
             Assert.Contains("2.400 ₺", html);
             Assert.Contains("5.000 ₺", html);
             Assert.Contains("Belirlenmedi", html);
+
+            foreach (var index in new[] { donem - 2, donem - 1, donem - 2 })
+            {
+                var kapat = renderer.DugmeBul(0, "Kapat");
+                Assert.NotNull(kapat);
+                await renderer.DispatchEventAsync(kapat.Value, null, new MouseEventArgs());
+                Assert.DoesNotContain("role=\"dialog\"", modal.ToHtmlString());
+
+                await ac(index);
+                var detay = WebUtility.HtmlDecode(modal.ToHtmlString());
+                Assert.Contains(index == donem - 1 ? "S-03" : "S-01", detay);
+                Assert.DoesNotContain(index == donem - 1 ? "S-01" : "S-03", detay);
+            }
         });
     }
 }
