@@ -18,6 +18,7 @@
         <div class="generic-chart-stage">
             <ApexChart TItem="ChartPoint"
                        @ref="_chart"
+                       OnDataPointSelection="@PointSelection"
                        Options="@_options">
 
                 @if (_seriesPoints.Count > 0 && IsXYChart(Type))
@@ -78,6 +79,7 @@
     [Parameter] public Func<TItem, string>? LabelSelector { get; set; }
     [Parameter] public Func<TItem, decimal?>? ValueSelector { get; set; }
     [Parameter] public Func<TItem, string?>? TooltipExtraSelector { get; set; }
+    [Parameter] public EventCallback<int> OnDataPointClicked { get; set; }
     [Parameter] public string? Title { get; set; }
     [Parameter] public string SeriesName { get; set; } = "Series";
     [Parameter] public GenericChartType Type { get; set; } = GenericChartType.Bar;
@@ -102,6 +104,12 @@
     [
         "Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"
     ];
+
+    private EventCallback<SelectedData<ChartPoint>> PointSelection =>
+        OnDataPointClicked.HasDelegate
+            ? EventCallback.Factory.Create<SelectedData<ChartPoint>>(this,
+                selection => OnDataPointClicked.InvokeAsync(selection.DataPointIndex))
+            : default;
 
     private bool HasRenderableData =>
         LabelSelector is not null &&

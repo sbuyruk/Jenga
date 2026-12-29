@@ -19,6 +19,7 @@
 @inject ITasinmazTaahhutService TaahhutService
 @inject IIlService IlService
 @inject IBolgeService BolgeService
+@inject IModalService ModalService
 @inject IJSRuntime JS
 @implements IDisposable
 
@@ -354,7 +355,10 @@
                         <div class="col-12">
                             <div class="card shadow-sm">
                                 <div class="card-header d-flex align-items-center justify-content-between flex-wrap gap-2">
-                                    <strong><i class="bi bi-calendar3 me-1"></i>Yıl Bazında Bağış Adedi</strong>
+                                    <div>
+                                        <strong><i class="bi bi-calendar3 me-1"></i>Yıl Bazında Bağış Adedi</strong>
+                                        <small class="d-block text-muted">Taşınmazları görmek için bir çubuğa tıklayın.</small>
+                                    </div>
                                     <div class="btn-group btn-group-sm" role="group" aria-label="Bağış grafiği dönemi">
                                         @foreach (var yilSayisi in YilSecenekleri)
                                         {
@@ -367,14 +371,16 @@
                                     </div>
                                 </div>
                                 <div class="card-body p-0 db-yillik-bagis" style="height:300px;">
-                                    <GenericChart TItem="ChartItem" @key="_yilBazindaItems"
+                                    <GenericChart TItem="YillikBagis" @key="_yilBazindaItems"
                                                   Items="_yilBazindaItems"
-                                                  LabelSelector="@(x => x.Label)"
-                                                  ValueSelector="@(x => x.Value)"
-                                                  TooltipExtraSelector="@(x => x.TooltipExtra)"
+                                                  LabelSelector="@(x => x.Yil.ToString())"
+                                                  ValueSelector="@(x => x.Adet)"
+                                                  TooltipExtraSelector="GetDegerlemeBilgisi"
+                                                  OnDataPointClicked="YilDetayiniAcAsync"
+                                                  AutoUpdate="false"
                                                   Title="Yıllık Bağış Adedi"
                                                   SeriesName="Bağış"
-                                                  Type="GenericChart<ChartItem>.GenericChartType.Bar"
+                                                  Type="GenericChart<YillikBagis>.GenericChartType.Bar"
                                                   Height="100%"
                                                   Width="100%"
                                                   ShowLegend="false"
@@ -1102,7 +1108,7 @@
 
     // ── Grafik verileri ─────────────────────────────────────────
     private readonly List<ChartItem> _topBagisciItems  = [];
-    private List<ChartItem> _yilBazindaItems = [];
+    private List<YillikBagis> _yilBazindaItems = [];
     private readonly List<ChartItem> _bolgeDagilimItems = [];
     private readonly List<ChartItem> _vasiyetDurumuItems = [];
     private readonly List<ChartItem> _yakinlikItems      = [];
@@ -1277,41 +1283,117 @@
         for (var yr = startYear; yr <= currentYear; yr++)
         {
             var bagislar = yillikBagislar[yr];
-            _yilBazindaItems.Add(new ChartItem
-            {
-                Label = yr.ToString(),
-                Value = bagislar.Count(),
-                TooltipExtra = GetDegerlemeBilgisi(bagislar)
-            });
+            var adet = bagislar.Count();
+            var eslesenler = bagislar
+                .Where(b => b.TasinmazId.HasValue)
+                .Select(b => _tasinmazlarById.GetValueOrDefault(b.TasinmazId!.Value))
+                .OfType<Tasinmaz>()
+                .ToList();
+
+            // Bir taşınmaz aynı yıl birden fazla bağış kaydında yer alabilir.
+            var tasinmazlar = eslesenler.DistinctBy(t => t.Id)
+                .OrderByDescending(t => t.YaklasikPiyasaDegeri)
+                .ThenBy(t => t.EmlakSicilNo)
+                .ToList();
+            _yilBazindaItems.Add(new YillikBagis(yr, adet, adet - eslesenler.Count, tasinmazlar));
         }
     }
 
-    private string? GetDegerlemeBilgisi(IEnumerable<Bagis> bagislar)
+    private static string? GetDegerlemeBilgisi(YillikBagis yil)
     {
-        // Aynı yıl birden fazla bağış kaydı olan taşınmazın değeri yalnızca bir kez toplanır.
-        var tasinmazlar = bagislar
-            .Where(b => b.TasinmazId.HasValue)
-            .Select(b => b.TasinmazId!.Value)
-            .Distinct()
-            .Select(id => _tasinmazlarById.GetValueOrDefault(id))
-            .OfType<Tasinmaz>()
-            .ToList();
-
-        if (tasinmazlar.Count == 0)
+        if (yil.Tasinmazlar.Count == 0)
             return null;
 
-        var beyan = tasinmazlar.Sum(t => t.EmlakBeyanDegeri ?? 0m);
-        var rayic = tasinmazlar.Sum(t => t.TahminiRayicDegeri ?? 0m);
-        var piyasa = tasinmazlar.Sum(t => t.YaklasikPiyasaDegeri ?? 0m);
-        var eksik = tasinmazlar.Count(t => t.YaklasikPiyasaDegeri is null or 0);
-        var bilgi = $"Emlak Beyan Değeri={FormatTutar(beyan)}\n" +
-                    $"Tahmini Rayiç Bedeli={FormatTutar(rayic)}\n" +
-                    $"Yaklaşık Piyasa Değeri={FormatTutar(piyasa)}";
-        if (eksik > 0)
-            bilgi += $"\n{FormatCount(eksik)} adet taşınmazın yaklaşık piyasa değeri belirlenmemiştir.";
+        var bilgi = $"Emlak Beyan Değeri={FormatTutar(yil.Beyan)}\n" +
+                    $"Tahmini Rayiç Bedeli={FormatTutar(yil.Rayic)}\n" +
+                    $"Yaklaşık Piyasa Değeri={FormatTutar(yil.Piyasa)}";
+        if (yil.EksikDegerleme > 0)
+            bilgi += $"\n{FormatCount(yil.EksikDegerleme)} adet taşınmazın yaklaşık piyasa değeri belirlenmemiştir.";
 
         return bilgi;
     }
+
+    private Task YilDetayiniAcAsync(int index)
+    {
+        if (index < 0 || index >= _yilBazindaItems.Count)
+            return Task.CompletedTask;
+
+        var yil = _yilBazindaItems[index];
+        return ModalService.Show(new ModalRequest
+        {
+            Title = $"{yil.Yil} Yılı Taşınmaz Bağışları",
+            DialogClass = "modal-xl modal-dialog-scrollable modal-fullscreen-lg-down",
+            Content = YilDetayi(yil)
+        });
+    }
+
+    private static RenderFragment YilDetayi(YillikBagis yil) => @<div>
+        <div class="d-flex flex-wrap gap-3 mb-2">
+            <strong>@FormatCount(yil.Adet) bağış kaydı</strong>
+            <span>@FormatCount(yil.Tasinmazlar.Count) farklı taşınmaz</span>
+            @if (yil.EksikDegerleme > 0)
+            {
+                <span class="text-warning-emphasis">@FormatCount(yil.EksikDegerleme) taşınmazın yaklaşık piyasa değeri belirlenmemiştir.</span>
+            }
+        </div>
+        @if (yil.Eslesmeyen > 0)
+        {
+            <p class="small text-muted">@FormatCount(yil.Eslesmeyen) bağış kaydı bir taşınmazla eşleştirilemedi.</p>
+        }
+        @if (yil.Tasinmazlar.Count == 0)
+        {
+            <p class="text-muted mb-0">Bu yıl için listelenecek taşınmaz bulunamadı.</p>
+        }
+        else
+        {
+            <div class="table-responsive db-bagis-detay">
+                <table class="table table-sm table-hover align-middle small mb-0">
+                    <thead class="table-light sticky-top">
+                        <tr>
+                            <th scope="col">Emlak sicil no</th>
+                            <th scope="col">Cinsi</th>
+                            <th scope="col">İl / İlçe</th>
+                            <th scope="col">Adres</th>
+                            <th scope="col" class="text-end">Emlak Beyan Değeri</th>
+                            <th scope="col" class="text-end">Tahmini Rayiç Bedeli</th>
+                            <th scope="col" class="text-end">Yaklaşık Piyasa Değeri</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var t in yil.Tasinmazlar)
+                        {
+                            <tr>
+                                <th scope="row">@(t.EmlakSicilNo ?? "–")</th>
+                                <td>@(t.Cinsi ?? "–")</td>
+                                <td>@(t.Ili ?? "–") / @(t.Ilcesi ?? "–")</td>
+                                <td>@(t.Adres ?? "–")</td>
+                                <td class="text-end">@FormatTutar(t.EmlakBeyanDegeri ?? 0m)</td>
+                                <td class="text-end">@FormatTutar(t.TahminiRayicDegeri ?? 0m)</td>
+                                <td class="text-end">
+                                    @if (t.YaklasikPiyasaDegeri is null or 0)
+                                    {
+                                        <span class="text-muted fst-italic">Belirlenmedi</span>
+                                    }
+                                    else
+                                    {
+                                        @FormatTutar(t.YaklasikPiyasaDegeri.Value)
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                    <tfoot class="table-light sticky-bottom fw-semibold">
+                        <tr>
+                            <th scope="row" colspan="4">Toplam</th>
+                            <td class="text-end">@FormatTutar(yil.Beyan)</td>
+                            <td class="text-end">@FormatTutar(yil.Rayic)</td>
+                            <td class="text-end">@FormatTutar(yil.Piyasa)</td>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        }
+    </div>;
 
     private static string FormatTutar(decimal tutar) =>
         tutar == 0 ? "–" : $"{tutar.ToString("N0", TrCulture)} ₺";
@@ -1415,7 +1497,14 @@
     {
         public string  Label { get; set; } = "";
         public decimal Value { get; set; }
-        public string? TooltipExtra { get; set; }
+    }
+
+    private sealed record YillikBagis(int Yil, int Adet, int Eslesmeyen, IReadOnlyList<Tasinmaz> Tasinmazlar)
+    {
+        public decimal Beyan { get; } = Tasinmazlar.Sum(t => t.EmlakBeyanDegeri ?? 0m);
+        public decimal Rayic { get; } = Tasinmazlar.Sum(t => t.TahminiRayicDegeri ?? 0m);
+        public decimal Piyasa { get; } = Tasinmazlar.Sum(t => t.YaklasikPiyasaDegeri ?? 0m);
+        public int EksikDegerleme { get; } = Tasinmazlar.Count(t => t.YaklasikPiyasaDegeri is null or 0);
     }
 
     private sealed record YasGrubu(string Etiket, int Adet);

@@ -256,12 +256,34 @@
     scrollbar-color: rgba(100, 116, 139, 0.4) transparent;
 }
 
+.db-yillik-bagis ::deep .apexcharts-bar-area {
+    cursor: pointer;
+}
+
 .db-yillik-bagis ::deep .apexcharts-tooltip {
     max-width: min(340px, 100%);
     white-space: normal;
 }
 
 .db-yillik-bagis ::deep .apexcharts-tooltip span:last-child {
+    white-space: nowrap;
+}
+
+.db-bagis-detay {
+    max-height: 60vh;
+    font-variant-numeric: tabular-nums;
+}
+
+.db-bagis-detay table {
+    min-width: 900px;
+}
+
+.db-bagis-detay td:nth-child(4) {
+    min-width: 200px;
+    overflow-wrap: anywhere;
+}
+
+.db-bagis-detay td.text-end {
     white-space: nowrap;
 }
 
