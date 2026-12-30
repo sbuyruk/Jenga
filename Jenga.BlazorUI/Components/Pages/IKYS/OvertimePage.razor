@@ -130,12 +130,12 @@
     private bool CanRefresh => !_busy && !_editing && !_filterOpen && _history is null
         && (_scope != "team" || _managerTable?.HasOpenDialog != true);
 
-    private Task LoadAsync() => LoadWorkspaceAsync(false, CancellationToken.None);
+    private Task<bool> LoadAsync() => LoadWorkspaceAsync(false, CancellationToken.None);
     private Task RefreshAsync(CancellationToken token) => LoadWorkspaceAsync(true, token);
 
-    private async Task LoadWorkspaceAsync(bool background, CancellationToken token)
+    private async Task<bool> LoadWorkspaceAsync(bool background, CancellationToken token)
     {
-        if (background && !CanRefresh) return;
+        if (background && !CanRefresh) return false;
         var workspace = _workspace;
         var scope = _scope;
         var start = _start;
@@ -146,11 +146,11 @@
         try
         {
             var result = await Overtime.LoadAsync(scope, start, end, token);
-            if (Stale()) return;
+            if (Stale()) return false;
             if (result.IsSuccess && scope == "delegated" && result.Value.DelegatedPeople.Count == 0)
             {
                 result = await Overtime.LoadAsync("mine", start, end, token);
-                if (Stale()) return;
+                if (Stale()) return false;
                 if (result.IsSuccess)
                 {
                     _scope = "mine";
@@ -164,6 +164,7 @@
                 if (background) StateHasChanged();
             }
             else if (!background) ToastService.ShowError(result.Error.Message, 6000);
+            return result.IsSuccess;
         }
         finally { if (!background) _busy = false; }
     }
@@ -196,15 +197,17 @@
         _editing = false;
     }
 
-    private async Task SaveEntry(bool submit)
+    private async Task SaveEntry((bool Submit, bool ContinueWithPeople) options)
     {
         if (_busy) return;
         _busy = true;
+        var (submit, continueWithPeople) = options;
+        var newDelegatedEntry = _scope == "delegated" && _edit.Id == 0;
         _edit.Submit = submit;
         try
         {
             var savedCount = 1;
-            if (_scope == "delegated" && _edit.Id == 0)
+            if (newDelegatedEntry)
             {
                 var result = await Overtime.SaveEntriesAsync(_edit);
                 if (!result.IsSuccess) { ToastService.ShowError(result.Error.Message, 6000); return; }
@@ -221,7 +224,27 @@
             ToastService.ShowSuccess(savedCount > 1
                 ? submit ? $"{savedCount} personelin mesai kaydı yönetici onayına gönderildi." : $"{savedCount} personelin mesai kaydı taslak olarak kaydedildi."
                 : submit ? "Kayıt yöneticiye gönderildi." : "Taslak kaydedildi.");
-            await LoadAsync();
+            if (!await LoadAsync() || !newDelegatedEntry || !continueWithPeople || _scope != "delegated") return;
+
+            var authorized = _workspace!.DelegatedPeople.Select(x => x.Id).ToHashSet();
+            if (!_edit.PersonelIds.All(authorized.Contains))
+            {
+                ToastService.ShowWarning("Mesai giriş yetkileri değişti. Yeni kayıt için personeli tekrar seçin.", 5000);
+                return;
+            }
+
+            var lastDay = (_edit.EndWorkDate ?? _edit.WorkDate).Date;
+            // Tam gece yarısında biten mesai için ertesi güne kayıt açılmaz.
+            if (lastDay > _edit.WorkDate.Date && _edit.Intervals[0].End == TimeOnly.MinValue)
+                lastDay = _edit.WorkDate.Date;
+            if (lastDay == DateTime.MaxValue.Date) return;
+            _edit = new()
+            {
+                PersonelIds = [.. _edit.PersonelIds],
+                WorkDate = lastDay.AddDays(1),
+                NotifyByEmail = _edit.NotifyByEmail
+            };
+            _editing = true;
         }
         finally { _busy = false; }
     }

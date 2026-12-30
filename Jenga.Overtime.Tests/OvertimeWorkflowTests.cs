@@ -1877,7 +1877,7 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         var report = Success(await alternate.GetReportAsync(period, null, seed.Worker));
         Assert.Equal(alternateId, report.DelegatePersonelId);
         Assert.Equal(alternateId, report.UnitSignatures[target].ManagerId);
-        Assert.False(report.ShowDelegateSignature(report.UnitSignatures[target]));
+        Assert.Equal(alternateId, Assert.Single(report.MonthlySignatures(Assert.Single(report.Entries))).PersonelId);
     }
 
     [Fact]
@@ -1911,6 +1911,92 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         Success(await hr.ReleaseUnitAsync(frozen.Id, frozen.Version, "Görevlendirme"));
         Assert.Equal(1, Success(await hr.SaveAssignmentAsync(extend)));
         Assert.Equal(target, Assert.Single(Success(await worker.LoadAsync("mine", draft.WorkDate, draft.WorkDate)).Entries).ApprovalUnitId);
+    }
+
+    [Fact]
+    public async Task OnlyHrCanSwitchAlternativeSheetSignerWithoutChangingEntryRights()
+    {
+        var seed = await Reset();
+        var target = await AddApprovalUnit();
+        var hr = Service("hr", true);
+        var first = await PersonId("manager");
+        var second = await PersonId("hr");
+        var alternate = Service("other");
+        Success(await hr.SetDelegationsAsync(first, [seed.Worker], []));
+        Success(await hr.SetDelegationsAsync(second, [seed.Worker], []));
+        Success(await hr.SaveAssignmentAsync(new(0, seed.Worker, target, Monday, null, null)));
+        Success(await Service("worker").SaveEntryAsync(Input(Monday)));
+        var entry = await Entry();
+        Success(await alternate.ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
+        var period = Success(await CreatePeriod(hr, "Dönem", Monday, Monday.AddDays(6), Monday.AddDays(8)));
+
+        async Task<int> CurrentSigner()
+        {
+            var data = Success(await hr.GetDelegationsAsync());
+            return Assert.Single(data.Assignments, x => x.TargetPersonelId == seed.Worker && x.IsSigner).DelegatePersonelId;
+        }
+        Assert.Equal(first, await CurrentSigner());
+        Assert.False((await Service("manager").SetEntrySignerAsync(seed.Worker, second, first)).IsSuccess);
+        Assert.False((await hr.SetEntrySignerAsync(seed.Worker, await PersonId("other"), first)).IsSuccess);
+        Success(await hr.SetEntrySignerAsync(seed.Worker, second, first));
+        Assert.Equal(second, await CurrentSigner());
+        Assert.False((await hr.SetEntrySignerAsync(seed.Worker, first, first)).IsSuccess);
+        foreach (var viewer in new[] { Service("manager"), hr, Service("worker") })
+        {
+            var report = Success(await viewer.GetReportAsync(period, null, seed.Worker));
+            Assert.Equal(["hr Test", "other Test"], report.MonthlySignatures(Assert.Single(report.Entries)).Select(x => x.Name));
+        }
+        Success(await hr.SetEntrySignerAsync(seed.Worker, first, second));
+        Assert.Equal(first, await CurrentSigner());
+        Success(await hr.SetDelegationsAsync(first, [], [seed.Worker]));
+        Assert.Equal(second, await CurrentSigner());
+        Assert.False((await hr.SetEntrySignerAsync(seed.Worker, first, second)).IsSuccess);
+    }
+
+    [Fact]
+    public async Task AlternativeApprovalUsesActiveDelegateAndFreezesHomeDeputyInsteadOfApprovalDeputy()
+    {
+        var seed = await Reset();
+        var target = await AddApprovalUnit();
+        var hr = Service("hr", true);
+        var worker = Service("worker");
+        var alternate = Service("other");
+        var delegateId = await PersonId("manager");
+        var deputyId = await PersonId("hr");
+        await using (var db = database.CreateDbContext())
+        {
+            var homeParent = new BirimTanim { Adi = "Genel Müdür Yardımcılığı", KisaAdi = "GMY", ParentId = 0,
+                AmirId = deputyId, Aktif = true, Sira = 3, BolgeId = 1 };
+            var alternateParent = new BirimTanim { Adi = "Genel Müdür Yardımcılığı", KisaAdi = "GMY2", ParentId = 0,
+                AmirId = delegateId, Aktif = true, Sira = 4, BolgeId = 1 };
+            db.BirimTanim_Table.AddRange(homeParent, alternateParent);
+            await db.SaveChangesAsync();
+            (await db.BirimTanim_Table.SingleAsync(x => x.Id == seed.Unit)).ParentId = homeParent.Id;
+            (await db.BirimTanim_Table.SingleAsync(x => x.Id == target)).ParentId = alternateParent.Id;
+            await db.SaveChangesAsync();
+        }
+        Success(await hr.SetDelegationsAsync(delegateId, [seed.Worker], []));
+        Success(await hr.SaveAssignmentAsync(new(0, seed.Worker, target, Monday, null, null)));
+        Success(await worker.SaveEntryAsync(Input(Monday)));
+        var entry = await Entry();
+        Success(await alternate.ReviewAsync(entry.Id, entry.Version, OvertimeEntryStatus.Approved, ""));
+        var period = Success(await CreatePeriod(hr, "Dönem", Monday, Monday.AddDays(6), Monday.AddDays(8)));
+
+        static string[] Names(OvertimeReport report) =>
+            report.MonthlySignatures(Assert.Single(report.Entries)).Select(x => x.Name).ToArray();
+        string[] expected = ["manager Test", "other Test", "hr Test"];
+        Assert.Equal(expected, Names(Success(await worker.GetReportAsync(period, null, null))));
+        Assert.Equal(expected, Names(Success(await Service("manager").GetReportAsync(period, null, seed.Worker))));
+        var delivery = Assert.Single(Success(await alternate.LoadAsync("team", Monday, Monday.AddDays(6))).Deliveries, d => d.UnitId == target);
+        Success(await alternate.IssueUnitAsync(delivery.Id, delivery.Version));
+        await using (var db = database.CreateDbContext())
+        {
+            (await db.BirimTanim_Table.SingleAsync(x => x.Id == seed.Unit)).ParentId = 0;
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(expected, Names(Success(await alternate.GetReportAsync(period, target, null))));
+        Success(await hr.SetDelegationsAsync(delegateId, [], [seed.Worker]));
+        Assert.Equal(["other Test", "hr Test"], Names(Success(await worker.GetReportAsync(period, null, null))));
     }
 
     [Fact]

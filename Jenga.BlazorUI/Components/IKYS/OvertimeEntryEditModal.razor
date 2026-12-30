@@ -14,12 +14,25 @@
                     </div>
                     <button type="button" class="btn-close" disabled="@IsBusy" @onclick="Close" aria-label="Kapat"></button>
                 </div>
-                <div class="modal-body p-4">
+                <div class="modal-body p-4" @key="Model">
                     <fieldset disabled="@IsBusy">
                         @if (RequirePersonSelection)
                         {
                             <div class="mb-3">
-                                @if (Model.Id == 0)
+                                @if (_showSelection)
+                                {
+                                    <div class="d-flex align-items-center justify-content-between gap-2 border rounded p-3">
+                                        <div>
+                                            <div class="small text-muted">Yeni mesai kaydı</div>
+                                            @foreach (var person in People.Where(x => Model.PersonelIds.Contains(x.Id)))
+                                            {
+                                                <div><strong>@person.FullName</strong> <span class="small text-muted">· Sicil: @person.SicilNo</span></div>
+                                            }
+                                        </div>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary flex-shrink-0" @onclick="ClearSelection">Seçimi temizle</button>
+                                    </div>
+                                }
+                                else if (Model.Id == 0)
                                 {
                                     <label class="form-label fw-semibold" for="ot-entry-person-search">Mesaisi girilecek personeller <span class="text-danger">*</span></label>
                                     <input id="ot-entry-person-search" type="search" class="form-control mb-2" placeholder="Ad, soyad veya sicil ile ara…" @bind="_personSearch" @bind:event="oninput" @ref="_personInput" />
@@ -104,6 +117,13 @@
                     </fieldset>
                 </div>
                 <div class="modal-footer">
+                    @if (RequirePersonSelection && Model.Id == 0)
+                    {
+                        <div class="form-check me-auto">
+                            <input type="checkbox" class="form-check-input" id="ot-entry-continue" disabled="@IsBusy" @bind="_continueWithPeople" />
+                            <label class="form-check-label" for="ot-entry-continue">Aynı personelle devam et</label>
+                        </div>
+                    }
                     <button type="button" class="btn btn-outline-secondary me-auto" disabled="@IsBusy" @onclick="Close">Vazgeç</button>
                     <button type="button" class="btn btn-outline-primary" disabled="@IsBusy" @onclick="() => Save(false)">Taslak Kaydet</button>
                     <button type="button" class="btn btn-success" disabled="@IsBusy" @onclick="() => Save(true)">
@@ -123,11 +143,12 @@
     [Parameter] public bool IsBusy { get; set; }
     [Parameter] public bool RequirePersonSelection { get; set; }
     [Parameter] public List<OvertimePersonOption> People { get; set; } = [];
-    [Parameter] public EventCallback<bool> OnSave { get; set; }
+    [Parameter] public EventCallback<(bool Submit, bool ContinueWithPeople)> OnSave { get; set; }
     [Parameter] public EventCallback OnClose { get; set; }
     private readonly HashSet<(OvertimeTimeInput Row, bool Start)> _invalidTimes = [];
     private OvertimeEntryInput? _loadedModel;
     private bool _wasOpen, _focusPending;
+    private bool _continueWithPeople, _showSelection;
     private DateTime _previousStart;
     private ElementReference _dateInput;
     private ElementReference _personInput;
@@ -140,6 +161,12 @@
         if (args.Value is true) { if (!Model.PersonelIds.Contains(personId)) Model.PersonelIds.Add(personId); }
         else Model.PersonelIds.Remove(personId);
     }
+    private void ClearSelection()
+    {
+        Model.PersonelIds.Clear();
+        _showSelection = false;
+        _focusPending = true;
+    }
     private OvertimeTimeInput First => Model.Intervals[0];
 
     protected override void OnParametersSet()
@@ -151,6 +178,8 @@
             _previousStart = Model.WorkDate.Date;
             _invalidTimes.Clear();
             _personSearch = "";
+            _showSelection = RequirePersonSelection && Model.Id == 0 && Model.PersonelIds.Count > 0;
+            _continueWithPeople = _showSelection;
             _loadedModel = Model;
             _focusPending = true;
         }
@@ -162,7 +191,7 @@
         if (IsOpen && _focusPending)
         {
             _focusPending = false;
-            if (RequirePersonSelection && Model.Id == 0) await _personInput.FocusAsync();
+            if (RequirePersonSelection && Model.Id == 0 && !_showSelection) await _personInput.FocusAsync();
             else await _dateInput.FocusAsync();
         }
     }
@@ -230,7 +259,7 @@
         if (string.IsNullOrWhiteSpace(Model.Reason)) { ToastService.ShowWarning("Çalışma sebebini kısaca açıklayın.", 4000); return; }
         First.EndsNextDay = Model.EndWorkDate!.Value.Date > Model.WorkDate.Date;
         foreach (var extra in Model.Intervals.Skip(1)) extra.EndsNextDay = extra.End == TimeOnly.MinValue;
-        await OnSave.InvokeAsync(submit);
+        await OnSave.InvokeAsync((submit, _continueWithPeople));
     }
 
     private Task Close() => IsBusy ? Task.CompletedTask : OnClose.InvokeAsync();
