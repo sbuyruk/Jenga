@@ -130,10 +130,11 @@ public sealed class OvertimeDelegation : BaseModel
     public int DelegatePersonelId { get; set; }
     public int TargetPersonelId { get; set; }
     public bool IsActive { get; set; }
+    public bool IsSigner { get; set; }
 }
 
 public sealed record OvertimePersonOption(int Id, string FullName, string UserName, int SicilNo);
-public sealed record OvertimeDelegationLink(int DelegatePersonelId, int TargetPersonelId);
+public sealed record OvertimeDelegationLink(int DelegatePersonelId, int TargetPersonelId, bool IsSigner);
 public sealed class OvertimeDelegationAdminData
 {
     public List<OvertimePersonOption> People { get; set; } = [];
@@ -196,32 +197,55 @@ public sealed class OvertimeReport
     public bool IsPreview { get; set; }
     public string Reference { get; set; } = "";
     public Dictionary<int, OvertimeUnitSignatures> UnitSignatures { get; set; } = [];
+    public Dictionary<int, OvertimeSigner> EntrySigners { get; set; } = [];
     public int? DelegatePersonelId { get; set; }
     public string? DelegateName { get; set; }
     public string? DelegateDuty { get; set; }
     public string PersonnelDirectorName { get; set; } = "Personel ve İdari İşler Direktörü tanımlanmamış";
     public string? SummaryDeputyGeneralManagerName { get; set; }
 
-    public bool ShowDelegateSignature(OvertimeUnitSignatures signatures)
+    public IEnumerable<OvertimeSigner> MonthlySignatures(OvertimeEntry entry)
     {
-        if (string.IsNullOrWhiteSpace(DelegateName)) return false;
-        if (DelegatePersonelId.HasValue && DelegatePersonelId == signatures.DeputyGeneralManagerId) return false;
-        if (DelegatePersonelId.HasValue && signatures.ManagerId.HasValue)
-            return DelegatePersonelId != signatures.ManagerId;
+        var unit = UnitSignatures.GetValueOrDefault(entry.EffectiveUnitId) ?? new OvertimeUnitSignatures();
+        var manager = entry.ApprovalUnitId.HasValue && (string.IsNullOrWhiteSpace(unit.ManagerName) || unit.ManagerName == OvertimeUnitSignatures.MissingManager)
+            ? null : new OvertimeSigner(unit.ManagerId, unit.ManagerName, unit.ManagerDuty);
+        var deputy = entry.ApprovalUnitId.HasValue
+            ? unit.HomeUnitDeputies.GetValueOrDefault(entry.UnitId)
+            : unit.Deputy();
+        var authorized = entry.ApprovalUnitId.HasValue
+            ? EntrySigners.GetValueOrDefault(entry.PersonelId)
+            : string.IsNullOrWhiteSpace(DelegateName) ? null : new OvertimeSigner(DelegatePersonelId, DelegateName, DelegateDuty ?? "");
 
-        // Older reports may only carry the printed name and duty.
-        return !string.Equals(DelegateName.Trim(), signatures.ManagerName.Trim(), StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(DelegateDuty?.Trim(), signatures.ManagerDuty.Trim(), StringComparison.OrdinalIgnoreCase);
+        if (authorized is not null && !authorized.Matches(manager) && !authorized.Matches(deputy))
+            yield return authorized;
+        if (manager is not null) yield return manager;
+        if (deputy is not null && !deputy.Matches(manager))
+            yield return deputy;
     }
+}
+
+public sealed record OvertimeSigner(int? PersonelId, string Name, string Duty)
+{
+    // Eski imza kayıtlarında personel numarası bulunmayabilir.
+    public bool Matches(OvertimeSigner? other) => other is not null &&
+        (PersonelId.HasValue && other.PersonelId.HasValue
+            ? PersonelId == other.PersonelId
+            : string.Equals(Name.Trim(), other.Name.Trim(), StringComparison.OrdinalIgnoreCase)
+                && string.Equals(Duty.Trim(), other.Duty.Trim(), StringComparison.OrdinalIgnoreCase));
 }
 
 public sealed class OvertimeUnitSignatures
 {
+    public const string MissingManager = "Birim yöneticisi tanımlanmamış";
     public int? ManagerId { get; set; }
     public int? DeputyGeneralManagerId { get; set; }
-    public string ManagerName { get; set; } = "Birim yöneticisi tanımlanmamış";
+    public string ManagerName { get; set; } = MissingManager;
     public string ManagerDuty { get; set; } = "Birim Yöneticisi";
     public string? DeputyGeneralManagerName { get; set; }
+    public Dictionary<int, OvertimeSigner?> HomeUnitDeputies { get; set; } = [];
+
+    public OvertimeSigner? Deputy() => string.IsNullOrWhiteSpace(DeputyGeneralManagerName) ? null
+        : new(DeputyGeneralManagerId, DeputyGeneralManagerName, "Genel Müdür Yardımcısı");
 }
 
 public static class OvertimeDisplay

@@ -221,10 +221,20 @@ public sealed partial class OvertimeService(IDbContextFactory<ApplicationDbConte
             delegated.Contains(x.PersonelId) || reviewableIds.Contains(x.Id)), delegated);
     }
 
+    private static IQueryable<OvertimeDelegation> ActiveDelegations(ApplicationDbContext db)
+        => db.OvertimeDelegations.Where(x => x.IsActive
+            && WorkingPersonIds(db).Contains(x.DelegatePersonelId) && WorkingPersonIds(db).Contains(x.TargetPersonelId));
+
     private static IQueryable<int> DelegatedPersonIds(ApplicationDbContext db, Actor actor)
-        => db.OvertimeDelegations.Where(x => x.DelegatePersonelId == actor.Id && x.IsActive
-            && WorkingPersonIds(db).Contains(x.DelegatePersonelId) && WorkingPersonIds(db).Contains(x.TargetPersonelId))
-            .Select(x => x.TargetPersonelId);
+        => ActiveDelegations(db).Where(x => x.DelegatePersonelId == actor.Id).Select(x => x.TargetPersonelId);
+
+    private static IQueryable<OvertimeDelegation> SigningDelegations(ApplicationDbContext db)
+    {
+        var active = ActiveDelegations(db);
+        // İK seçim yapmadıysa veya seçilen kişi artık yetkili değilse ilk aktif atama imzalar.
+        return active.Where(link => link.Id == active.Where(x => x.TargetPersonelId == link.TargetPersonelId)
+            .OrderByDescending(x => x.IsSigner).ThenBy(x => x.Id).Select(x => x.Id).First());
+    }
 
     private static IQueryable<OvertimePersonOption> PersonOptions(ApplicationDbContext db, IQueryable<int>? personelIds = null)
     {
@@ -245,12 +255,37 @@ public sealed partial class OvertimeService(IDbContextFactory<ApplicationDbConte
         => Run(false, async (db, actor) =>
         {
             Hr(actor);
+            var signerIds = SigningDelegations(db).Select(x => x.Id);
             return new OvertimeDelegationAdminData
             {
                 People = await PersonOptions(db).ToListAsync(cancellationToken),
                 Assignments = await db.OvertimeDelegations.AsNoTracking().Where(x => x.IsActive)
-                    .Select(x => new OvertimeDelegationLink(x.DelegatePersonelId, x.TargetPersonelId)).ToListAsync(cancellationToken)
+                    .Select(x => new OvertimeDelegationLink(x.DelegatePersonelId, x.TargetPersonelId, signerIds.Contains(x.Id))).ToListAsync(cancellationToken)
             };
+        }, cancellationToken);
+
+    public Task<Result<bool>> SetEntrySignerAsync(int targetPersonelId, int delegatePersonelId, int expectedSignerId, CancellationToken cancellationToken = default)
+        => Run(true, async (db, actor) =>
+        {
+            Hr(actor);
+            var currentId = await SigningDelegations(db).Where(x => x.TargetPersonelId == targetPersonelId)
+                .Select(x => x.DelegatePersonelId).SingleOrDefaultAsync(cancellationToken);
+            if (currentId != expectedSignerId)
+                throw new RuleException(Error.Conflict("İmza yetkilisi değişti. Sayfayı yenileyip tekrar deneyin."));
+            var selected = await ActiveDelegations(db).SingleOrDefaultAsync(x => x.TargetPersonelId == targetPersonelId &&
+                x.DelegatePersonelId == delegatePersonelId, cancellationToken);
+            Require(selected != null, "Yalnızca bu personel için aktif mesai giriş yetkisi olan bir kişi seçilebilir.");
+            if (selected!.IsSigner) return true;
+
+            var previous = await db.OvertimeDelegations.SingleOrDefaultAsync(x => x.TargetPersonelId == targetPersonelId && x.IsSigner, cancellationToken);
+            if (previous != null)
+            {
+                previous.IsSigner = false;
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            selected.IsSigner = true;
+            Audit(db, "Mesai imza yetkilisi değiştirildi", $"Personel: {targetPersonelId}, önceki yetkili: {currentId}, yeni yetkili: {delegatePersonelId}.");
+            return true;
         }, cancellationToken);
 
     public Task<Result<bool>> SetDelegationsAsync(int delegatePersonelId, List<int> targetPersonelIds, List<int> expectedTargetPersonelIds, CancellationToken cancellationToken = default)
@@ -270,7 +305,11 @@ public sealed partial class OvertimeService(IDbContextFactory<ApplicationDbConte
             if (!current.SequenceEqual(expectedTargetPersonelIds.Distinct().OrderBy(x => x)))
                 throw new RuleException(Error.Conflict("Bu kullanıcının yetkileri başka bir işlemde değişti. Listeyi yenileyip tekrar deneyin."));
             if (current.SequenceEqual(targets)) return true;
-            foreach (var assignment in assignments) assignment.IsActive = targets.Contains(assignment.TargetPersonelId);
+            foreach (var assignment in assignments)
+            {
+                assignment.IsActive = targets.Contains(assignment.TargetPersonelId);
+                if (!assignment.IsActive) assignment.IsSigner = false;
+            }
             foreach (var target in targets.Where(id => assignments.All(x => x.TargetPersonelId != id)))
                 db.OvertimeDelegations.Add(new() { DelegatePersonelId = delegatePersonelId, TargetPersonelId = target, IsActive = true });
             Audit(db, "Mesai giriş yetkileri güncellendi", $"Kullanıcı: {user!.KullaniciAdi} (personel {delegatePersonelId}). Önceki personel listesi: {string.Join(", ", current)}. Yeni personel listesi: {string.Join(", ", targets)}.");
@@ -827,6 +866,7 @@ public sealed partial class OvertimeService(IDbContextFactory<ApplicationDbConte
             Require(entries.All(x => x.PeriodId == null), "Başka bir çizelgeye alınmış kayıt var.");
             foreach (var entry in entries.Where(x => x.Status == OvertimeEntryStatus.Approved)) entry.PeriodId = period.Id;
             var signatures = await ReportSignaturesAsync(db, [delivery.UnitId], cancellationToken);
+            await SetHomeUnitDeputiesAsync(db, entries.Where(x => x.Status == OvertimeEntryStatus.Approved), signatures, cancellationToken);
             delivery.SignaturesJson = JsonSerializer.Serialize(signatures[delivery.UnitId]);
             delivery.ManagerId = await db.BirimTanim_Table.Where(u => u.Id == delivery.UnitId && u.Aktif == true)
                 .Select(u => u.AmirId).SingleOrDefaultAsync(cancellationToken);
@@ -1058,6 +1098,10 @@ public sealed partial class OvertimeService(IDbContextFactory<ApplicationDbConte
                     signatures.ManagerId ??= item.ManagerId;
                     result.UnitSignatures[item.UnitId] = signatures;
                 }
+                await SetHomeUnitDeputiesAsync(db, list, result.UnitSignatures, cancellationToken);
+                var targets = list.Where(x => x.ApprovalUnitId.HasValue).Select(x => x.PersonelId).Distinct().ToList();
+                if (targets.Count > 0)
+                    result.EntrySigners = await EntrySignersAsync(db, targets, cancellationToken);
             }
             else
             {
@@ -1173,8 +1217,40 @@ public sealed partial class OvertimeService(IDbContextFactory<ApplicationDbConte
         }
     }
 
+    private static async Task<Dictionary<int, OvertimeSigner>> EntrySignersAsync(
+        ApplicationDbContext db, List<int> targets, CancellationToken ct)
+    {
+        var rows = await (from link in SigningDelegations(db)
+                          join person in db.Personel_Table on link.DelegatePersonelId equals person.Id
+                          where targets.Contains(link.TargetPersonelId)
+                          select new
+                          {
+                              link.TargetPersonelId, person.Id,
+                              Name = (person.Adi ?? "") + " " + (person.Soyadi ?? ""),
+                              Duty = person.IsBilgileri.GorevTanim != null ? person.IsBilgileri.GorevTanim.Adi : null,
+                              Title = person.IsBilgileri.UnvanTanim != null ? person.IsBilgileri.UnvanTanim.Adi : null
+                          }).ToListAsync(ct);
+        return rows.Where(x => !string.IsNullOrWhiteSpace(x.Name))
+            .ToDictionary(x => x.TargetPersonelId, x => new OvertimeSigner(x.Id, x.Name.Trim(),
+                !string.IsNullOrWhiteSpace(x.Duty) ? x.Duty : !string.IsNullOrWhiteSpace(x.Title) ? x.Title : "Görev tanımlanmamış"));
+    }
+
+    private static async Task SetHomeUnitDeputiesAsync(ApplicationDbContext db, IEnumerable<OvertimeEntry> entries,
+        Dictionary<int, OvertimeUnitSignatures> signatures, CancellationToken ct)
+    {
+        // Aynı alternatif amire farklı asıl birimlerden personel bağlanabilir. Sabitlenen boş GMY alanını da koru.
+        var missing = entries.Where(x => x.ApprovalUnitId.HasValue)
+            .Select(x => (x.EffectiveUnitId, x.UnitId)).Distinct()
+            .Where(x => !signatures[x.EffectiveUnitId].HomeUnitDeputies.ContainsKey(x.UnitId)).ToList();
+        if (missing.Count == 0) return;
+
+        var homes = await ReportSignaturesAsync(db, missing.Select(x => x.UnitId).Distinct().ToList(), ct, includeUnitManager: true);
+        foreach (var (approvalId, homeId) in missing)
+            signatures[approvalId].HomeUnitDeputies[homeId] = homes[homeId].Deputy();
+    }
+
     private static async Task<Dictionary<int, OvertimeUnitSignatures>> ReportSignaturesAsync(
-        ApplicationDbContext db, List<int> unitIds, CancellationToken ct)
+        ApplicationDbContext db, List<int> unitIds, CancellationToken ct, bool includeUnitManager = false)
     {
         var result = new Dictionary<int, OvertimeUnitSignatures>();
         if (unitIds.Count == 0) return result;
@@ -1211,8 +1287,8 @@ public sealed partial class OvertimeService(IDbContextFactory<ApplicationDbConte
                 signatures.ManagerDuty = !string.IsNullOrWhiteSpace(manager.Duty) ? manager.Duty
                     : !string.IsNullOrWhiteSpace(manager.Title) ? manager.Title : "Birim Yöneticisi";
             }
-            var visited = new HashSet<int> { unitId };
-            var parentId = unit.ParentId;
+            var visited = includeUnitManager ? new HashSet<int>() : new HashSet<int> { unitId };
+            var parentId = includeUnitManager ? unitId : unit.ParentId;
             while (parentId.HasValue && visited.Add(parentId.Value) && units.TryGetValue(parentId.Value, out var parent))
             {
                 if (parent.AmirId.HasValue && managers.TryGetValue(parent.AmirId.Value, out var superior) &&

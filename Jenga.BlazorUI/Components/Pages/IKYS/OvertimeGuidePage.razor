@@ -65,7 +65,7 @@
             <div class="ot-flow-node">
                 <span class="ot-flow-role">İK ve Genel Müdür Yardımcısı</span>
                 <strong>Hesapla, ıslak imzaya sun ve arşivle</strong>
-                <small>İK teslimi kaydeder, onay listesini hazırlar ve imzalı belgeyle dönemi kesinleştirir.</small>
+                <small>İK teslimi kaydeder, Fazla Çalışma Onay Belgesi’ni hazırlar ve imzalı belgeyle dönemi kesinleştirir.</small>
             </div>
         </div>
     </figure>
@@ -167,10 +167,26 @@
         <ol>
             <li>İK size yetki verdiğinde <strong>Başkası Adına Mesai</strong> sekmesini açıp <strong>Mesai Ekle</strong> düğmesine basın.</li>
             <li>Ad, soyad veya sicil numarasıyla arayarak mesaisi girilecek personeli işaretleyin. Aynı faaliyet için birden fazla kişiyi seçebilirsiniz.</li>
-            <li>Tarihleri, saatleri ve çalışma sebebini bir kez girip taslak olarak kaydedin veya yönetici onayına gönderin. Her kişi için ayrı kayıt oluşur ve kayıt ilgili kişinin yöneticisine gider. Seçilenlerden biri için kayıt oluşturulamazsa toplu girişin tamamı durur.</li>
-            <li>Mevcut bir kaydı <strong>Düzenle</strong> ile açtığınızda değişiklik yalnızca o kayda uygulanır. Girişi yapan kullanıcı <strong>İşlemler</strong> penceresindeki geçmişte görünür.</li>
-            <li>Çıktı için <strong>Dönemler ve Toplama Çağrıları</strong> bölümünde ilgili dönemi bulun. <strong>Çizelgesi görüntülenecek personel</strong> listesinde yalnızca o dönemde mesai kaydı olan ve adına işlem yapabildiğiniz kişiler görünür. Onay bekleyen kayıtlar ve taslaklar da listeye dahildir. Kişiyi seçip <strong>Çizelgeyi Görüntüle / Yazdır</strong> düğmesine basın. Çizelgenin altındaki <strong>Hesaplama Ayrıntıları</strong> bölümünde seçili kişinin haftalık hesabını inceleyebilirsiniz.</li>
+            <li>Tarihleri, saatleri ve çalışma sebebini girin. Aynı gün içindeki ayrı çalışmalar için <strong>Aynı güne başka saat aralığı ekle</strong> bağlantısını kullanın.</li>
+            <li>Başka günler için de giriş yapacaksanız kaydetmeden önce <strong>Aynı personelle devam et</strong> seçeneğini işaretleyin. <strong>Taslak Kaydet</strong> veya <strong>Yöneticiye Gönder</strong> düğmesine basın.</li>
         </ol>
+        <p>Her kişi için ayrı kayıt oluşur. Onaya gönderdiğiniz kayıtlar ilgili kişinin yöneticisine gider. Bir kişi için bile kayıt oluşturulamazsa toplu girişin tamamı durur. <strong>Düzenle</strong> yalnızca açtığınız kaydı değiştirir. Girişi yapan kişiyi <strong>İşlemler</strong> penceresinde görebilirsiniz.</p>
+
+        <h3 id="ayni-personel">Aynı personel için art arda mesai girme</h3>
+        <p><strong>Aynı personelle devam et</strong> yalnızca başkası adına yeni kayıt açarken görünür. İşaretlediğinizde her başarılı kayıttan sonra aynı kişi veya grup için yeni form açılır. E-posta tercihiniz korunur. Formun üstünde seçili kişilerin adlarını ve sicil numaralarını kontrol edin.</p>
+        <ol>
+            <li><strong>Tarihi kontrol edin.</strong> Form, son çalışılan günün ertesiyle açılır. Arada çalışılmayan günler varsa tarihi değiştirin.</li>
+            <li><strong>Saatleri ve çalışma sebebini girin.</strong> Yeni formda saatler 17:00–19:00 olarak gelir, çalışma sebebi boş olur. Kaydedene kadar yeni bir kayıt oluşmaz.</li>
+            <li>Başka bir çalışana geçmek için <strong>Seçimi temizle</strong> düğmesine basın. Son girişte kaydetmeden önce işareti kaldırın veya açılan yeni formu <strong>Vazgeç</strong> ile kapatın. Önceki kayıtlarınız korunur.</li>
+        </ol>
+        <details class="ot-guide-example">
+            <summary>Gece yarısını geçen mesai örneği</summary>
+            <p>10 Aralık’ta başlayıp 11 Aralık saat 01:00’de biten mesai iki günü de kapsar. Yeni form 12 Aralık için açılır. Mesai tam 00:00’da bittiyse yeni formun tarihi 11 Aralık olur.</p>
+        </details>
+
+        <h3>Personelin çizelgesini açma</h3>
+        <p><strong>Dönemler ve Toplama Çağrıları</strong> bölümünde dönemi bulun. <strong>Çizelgesi görüntülenecek personel</strong> listesinde o dönemde adına işlem yapabildiğiniz ve en az bir kaydı olan kişiler görünür. Taslaklar ve onay bekleyen kayıtlar da bu listeye dahildir.</p>
+        <p>Kişiyi seçip <strong>Çizelgeyi Görüntüle / Yazdır</strong> düğmesine basın. Çizelgeye yalnızca onaylı kayıtlar girer. Altındaki <strong>Hesaplama Ayrıntıları</strong> bölümünde kişinin haftalık hesabını inceleyebilirsiniz.</p>
     </section>
 
     <section id="amir" class="ot-guide-section">
@@ -192,14 +208,28 @@
     </section>
 
     <section id="cikti" class="ot-guide-section">
-        <h2>Çizelge ve PDF alma (İlgili Personel)</h2>
+        <h2>Aylık Fazla Çalışma Çizelgesi</h2>
         <ol>
             <li><strong>Dönemler ve Toplama Çağrıları</strong> bölümünde ilgili dönemi bulun. Kendi belgeniz için <strong>Kendi Çizelgem</strong> bağlantısını açın. Dönem listede yoksa tarih filtresini ve İK’nın toplama çağrısı açıp açmadığını kontrol edin.</li>
-            <li>Çizelgede yalnızca onaylı mesailer yer alır. <strong>Brüt Süre</strong> girilen toplam çalışmayı, <strong>Net Süre</strong> dinlenme kesintisi sonrası günlük süreyi gösterir.</li>
             <li>Kendi adınıza veya başkası adına açtığınız çizelgede onaylı kayıt yoksa kayıtların durumlarını ve sayılarını görürsünüz. Yönetici onayından sonra <strong>Yenile</strong> düğmesine basarak çizelgeyi görüntüleyebilir ve yazdırabilirsiniz.</li>
             <li><strong>Yazdır</strong> düğmesine basın. Kâğıt çıktı için yazıcıyı, dosya oluşturmak için <strong>PDF olarak kaydet</strong> seçeneğini kullanın.</li>
-            <li>Personel çizelgesini birim çizelgesi sabitlenmeden önce alıp yöneticinize imzalatabilirsiniz. Çizelgeyi hangi ekrandan açtığınıza ve personelin bağlı olduğu üstlere göre imza alanları değişebilir.</li>
         </ol>
+        <h3>Çıktıyı kontrol etme</h3>
+        <ul>
+            <li>Başlıkta dönemin tamamı, tabloda yalnızca onaylı mesai günleri tarih sırasıyla görünür. Kayıt olmayan günler için boş satır ayrılmaz. Hafta sonu ve resmî tatil satırları açık gridir.</li>
+            <li><strong>Brüt Süre</strong> girilen çalışmayı, <strong>Net Süre</strong> dinlenme kesintisinden kalan süreyi gösterir. İki sütunun toplamını <strong>Genel Toplam</strong> satırında kontrol edin.</li>
+            <li>Çizelge birden fazla sayfaysa devam sayfalarının sağ üst köşesinde çalışanın adı ve soyadı yer alır. Her sayfanın sağ alt köşesinde <strong>S02.FR21/R0/09.09.2024</strong> doküman numarası bulunur.</li>
+        </ul>
+        <h3>Çizelgeyi kimler imzalar?</h3>
+        <p>Birim çizelgesi sabitlenmeden önce kendi çizelgenizi alıp imzalatabilirsiniz. Aynı dönemde farklı onay birimlerine ait çalışmalarınız varsa her birim için ayrı çizelge alın.</p>
+        <p><strong>Alternatif amirlik yoksa</strong> birim yöneticisi ve varsa üst amirler arasındaki Genel Müdür Yardımcısı (GMY) imza bölümünde yer alır. Çizelgeyi <strong>Başkası Adına Mesai</strong> sekmesinden açan yetkili de ilk sırada görünür.</p>
+        <p><strong>Alternatif amirlik kapsamındaki kayıtlar için</strong> çizelgeyi kim açarsa açsın imza sırası aynıdır. Atama yapılmamış görevler atlanır.</p>
+        <ol>
+            <li>Çalışan adına mesai girmeye yetkili kişiler arasından belirlenen tek imza yetkilisi</li>
+            <li>Alternatif amir</li>
+            <li>Çalışanın asıl birimindeki amirleri arasında yer alan GMY</li>
+        </ol>
+        <p>Aynı kişi birden fazla görev üstlense de adı bir kez yazılır. Çalışanın amirleri arasında GMY yoksa GMY için imza alanı açılmaz.</p>
     </section>
 
     <section id="ik" class="ot-guide-section">
@@ -217,7 +247,13 @@
             <li>Çalışma günü tanıma uyuyorsa taslak, düzeltme ve bekleyen onaylar ilgili birime geçer. Amir bekleyen kayıtları <strong>Yönetici İşlemleri</strong> sekmesinden onaylar. Onaylanmış ve reddedilmiş kayıtlar korunur. Birden fazla onay birimi varsa her birim ayrı çizelge imzalar. Dönem hesabı kişi başına bir kez yapılır.</li>
             <li><strong>Mesai Giriş Yetkileri</strong> sayfasında önce girişi yapacak kullanıcıyı, ardından adına giriş yapılabilecek aktif personeli seçin. <strong>Yetkileri Kaydet</strong> düğmesine basın. Mevcut bir yetkiyi <strong>Değiştir</strong> ile düzenleyebilir veya <strong>Yetkileri Kaldır</strong> ile kaldırabilirsiniz.</li>
         </ol>
-
+        <h3 id="imza-yetkilisi">Alternatif amirlik için imza yetkilisini seçme veya değiştirme</h3>
+        <p>Çalışan adına mesai girebilen tek bir aktif kullanıcı varsa aylık çizelgede o kişi otomatik olarak imza yetkilisi olur. Birden fazla aktif kullanıcı varsa İK bunlardan birini seçebilir.</p>
+        <ol>
+            <li><strong>Mesai Giriş Yetkileri</strong> sayfasında <strong>Alternatif Amirlik İmza Yetkilileri</strong> bölümünü açın. Burada yalnızca birden fazla aktif mesai giriş yetkilisi olan çalışanlar listelenir.</li>
+            <li>Çalışanın satırındaki <strong>İmza yetkilisi</strong> listesinden bir kişi seçip <strong>İmza Yetkilisini Kaydet</strong> düğmesine basın. Değişiklik için aynı satırda yeni kişiyi seçip tekrar kaydedin.</li>
+        </ol>
+        <p>Seçim yapılmamışsa veya seçilen kişinin yetkisi kaldırılmışsa aktif yetkililerden ilk atanan kişi imza yetkilisi olur. Bu seçim diğer kullanıcıların mesai giriş yetkisini ve çalışanın alternatif amirini değiştirmez.</p>
     </section>
 
     <section id="cagri" class="ot-guide-section">
@@ -255,7 +291,7 @@
         <p><strong>Kesinleşmiş dönemler geri çekilemez.</strong> Devam eden bir çağrıyı iptal etmek için <strong>Dönemler ve Toplama Çağrıları</strong> bölümünde dönem adını, numarasını ve tarihlerini kontrol edin. Geri çektiğinizde kuyrukta bekleyen çağrı e-postaları durur. İptal bildirimleri açıksa o sırada gönderilmekte olan bir e-postayı sunucu kabul ettiğinde bu adrese de iptal bildirimi gönderilir.</p>
         <h3>Geri çekme düğmesi kullanılamıyorsa</h3>
         <ul>
-            <li><strong>GMY imzasında</strong> bekleyen dönem için <strong>İmza Listesini Geri Al</strong> düğmesine basıp gerekçe yazın. Liste geçersiz olur ve dönem yeniden toplama aşamasına döner.</li>
+            <li><strong>GMY imzasında</strong> bekleyen dönem için <strong>İmza Listesini Geri Al</strong> düğmesine basıp gerekçe yazın. Onay belgesi geçersiz olur ve dönem yeniden toplama aşamasına döner.</li>
             <li>Sabitlenmiş her çizelgede <strong>Çizelgeyi Geri Al</strong> düğmesini kullanıp gerekçeyi girin. Varsa imzalı evrak teslimi de geri alınır. Önceki çıktı geçersiz olur. Mesai kayıtları ve onayları korunur.</li>
             <li><strong>Birimi Yeniden Aç</strong> işlemini yalnızca kayıtların düzeltilmesi gerekiyorsa kullanın. Bu işlem kayıtları düzeltme ve yeniden onay sürecine gönderir.</li>
         </ul>
@@ -289,9 +325,13 @@
             <li>Dönem kartından birim çizelgelerini takip edin. Islak imzalı evrak size ulaştığında, ilgili birim için <strong>İmzalı Evrak Teslim Alındı</strong> düğmesine basın. Onaylı mesaisi olmayan birimden boş çizelge istenmez. Bekleyen kayıtların sonuçlandırılması gerekir.</li>
             <li><strong>Hesaplama ve İmza Listesi</strong> bağlantısıyla kadrolu personel sonuçlarını inceleyin. Dönem kartındaki <strong>Tüm Personelin Hesaplama Ayrıntıları</strong> bağlantısı, onaylı mesaisi bulunan herkesin haftalık hesabını aynı ekranda açar. <strong>Dönem İşlem Geçmişi</strong> bölümünde dönem işlemleri görünür.</li>
             <li>Kadro harici çıktı için <strong>Kadro Harici Personel Çizelgesi</strong> bağlantısını açıp ilgili kurumu seçin. Her kurumun çıktısını ayrı alın. Kurum veya personel tipi eksikse İK bilgilerini tamamlayın.</li>
-            <li>Gerekli teslimler tamamlandığında <strong>GMY İmzasına Hazırla</strong> düğmesine basın. Onay listesini yeniden açıp <strong>Yazdır</strong> ile yatay çıktı alın ve GMY’ye ıslak imza için sunun.</li>
+            <li>Gerekli teslimler tamamlandığında <strong>GMY İmzasına Hazırla</strong> düğmesine basın. <strong>Hesaplama ve İmza Listesi</strong> bağlantısını yeniden açın. <strong>Fazla Çalışma Onay Belgesi</strong> için <strong>Yazdır</strong> ile yatay A4 çıktı alın ve GMY’ye ıslak imza için sunun.</li>
             <li>İmzadan dönen belgeyi <strong>İmzalı Belgeyi Kaydet ve Kesinleştir</strong> penceresinde seçip kaydedin. İmzalı nüsha en fazla 10 MB boyutunda bir PDF, JPEG veya PNG dosyası olmalıdır.</li>
         </ol>
+        <h3 id="arsiv">Fazla Çalışma Onay Belgesi’ni kontrol etme</h3>
+        <p>Kadrolu personel için hazırlanan belgenin sol üst köşesinde Vakıf amblemi, sağ alt köşesinde <strong>S02.FR22/R0/09.09.2024</strong> doküman numarası yer alır.</p>
+        <p><strong>Fazla Çalışmayı Gerektiren Sebepler</strong> sütununda aynı çalışanın tekrarlanan çalışma sebepleri bir kez yazılır. Büyük ve küçük harf, fazla boşluk veya sondaki nokta farkları dikkate alınmaz. Farklı sebepler ilk kayıt tarihine göre sıralanır.</p>
+        <p>Örneğin üç ayrı gün için “Toplantı hazırlığı”, “Toplantı hazırlığı.” ve “Arşiv düzenleme” girildiğinde belgede “Toplantı hazırlığı; Arşiv düzenleme” görünür. Üç günün de çalışma süresi hesaba katılır. Aylık çizelgedeki günlük açıklamalar korunur.</p>
         <h3>Kesinleşmiş dönemde imzalı belgeyi yükleme veya değiştirme</h3>
         <ol>
             <li><strong>Dönemler ve Toplama Çağrıları</strong> bölümünde ilgili kesinleşmiş dönemin başlığına tıklayın.</li>
@@ -320,7 +360,7 @@
         </ul>
         <details class="ot-guide-example">
             <summary>Örnek hesaplamayı göster</summary>
-            <p>40 saatlik gruptaki bir personel, normal bir iş gününde 3 saat ve cumartesi 4 saat çalışırsa cumartesiden 15 dakika düşülür. Haftanın net ek çalışması 6 saat 45 dakikadır. Bunun 1 saat 45 dakikası 45 saatlik eşiğin üzerindedir. Dönemde başka sonuç yoksa onay listesinde 2 saat görünür.</p>
+            <p>40 saatlik gruptaki bir personel, normal bir iş gününde 3 saat ve cumartesi 4 saat çalışırsa cumartesiden 15 dakika düşülür. Haftanın net ek çalışması 6 saat 45 dakikadır. Bunun 1 saat 45 dakikası 45 saatlik eşiğin üzerindedir. Dönemde başka sonuç yoksa onay belgesinde 2 saat görünür.</p>
         </details>
     </section>
 
@@ -339,8 +379,8 @@
             <p>Başkası adına giriş sekmesi yetki tanımlandığında, yönetici sekmesi ilgili yönetici ataması yapıldığında görünür. Yetki veya atama yeni değiştiyse sayfayı yenileyin. Sekme hâlâ yoksa İK ile görüşün.</p>
         </details>
         <details class="ot-guide-example">
-            <summary>Çizelgeyi sabitleyemiyorum veya liste önizleme olarak açılıyor</summary>
-            <p>Birim için onaylı kayıt bulunmalı, bekleyen kayıtlar sonuçlanmalıdır. Onay listesi önizlemedeyse önce gerekli imzalı birim teslimlerini kaydedin, sonra dönem kartından <strong>GMY İmzasına Hazırla</strong> işlemini yapın.</p>
+            <summary>Çizelgeyi sabitleyemiyorum veya onay belgesi önizleme olarak açılıyor</summary>
+            <p>Birim için onaylı kayıt bulunmalı, bekleyen kayıtlar sonuçlanmalıdır. Onay belgesi önizlemedeyse önce gerekli imzalı birim teslimlerini kaydedin, sonra dönem kartından <strong>GMY İmzasına Hazırla</strong> işlemini yapın.</p>
         </details>
     </section>
 </article>
@@ -369,8 +409,9 @@
     };
     private static readonly (string Id, string Label)[] Topics =
     [
-        ("bildirimler", "Çağrı ve e-postalar"), ("personel", "Personel"), ("taslak-silme", "Taslak silme"), ("baskasi", "Başkası adına mesai"), ("amir", "Yönetici"),
-        ("cikti", "Çizelge ve PDF"), ("ik", "İK"), ("cagri", "Çağrı açma"), ("iptal", "Çağrıyı geri çekme"),
-        ("imza", "Teslim ve imza"), ("hesap", "Hesaplama kuralları"), ("sorunlar", "Sık karşılaşılan durumlar")
+        ("bildirimler", "Çağrı ve e-postalar"), ("personel", "Personel"), ("taslak-silme", "Taslak silme"), ("baskasi", "Başkası adına mesai"),
+        ("ayni-personel", "Art arda giriş"), ("amir", "Yönetici"),
+        ("cikti", "Çizelge ve PDF"), ("ik", "İK"), ("imza-yetkilisi", "İmza yetkilisi"), ("cagri", "Çağrı açma"), ("iptal", "Çağrıyı geri çekme"),
+        ("imza", "Teslim ve imza"), ("arsiv", "Onay belgesi ve arşiv"), ("hesap", "Hesaplama kuralları"), ("sorunlar", "Sık karşılaşılan durumlar")
     ];
 }

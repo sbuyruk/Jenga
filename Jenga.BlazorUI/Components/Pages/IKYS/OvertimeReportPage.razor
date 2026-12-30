@@ -1,5 +1,6 @@
 @page "/ikys/overtime/report/{PeriodId:int}"
 @rendermode InteractiveServer
+@using System.Globalization
 @using System.Text.Json
 @using Jenga.DataAccess.Services.IKYS
 @using Jenga.Models.IKYS
@@ -73,9 +74,17 @@
         @if (_report.CanSeeSummary)
         {
             <section class="ot-sheet ot-approval-sheet">
-                <h4 class="text-center">@(_personnelGroup == 2 ? "KADRO HARİCİ PERSONEL FAZLA ÇALIŞMA ÇİZELGESİ" : _personnelGroup == 0 ? "PERSONEL TİPİ TANIMLANMAMIŞ KAYITLAR" : "FAZLA ÇALIŞMA ONAY LİSTESİ")</h4>
-                @if (_personnelGroup == 2) { <p class="text-center"><strong>Kurum: @(SelectedInstitutionName.Length == 0 ? "Kurum bilgisi eksik" : SelectedInstitutionName)</strong></p> }
-                <p class="text-center">@_report.Period.Name · @_report.Period.StartDate.ToString("dd.MM.yyyy") – @_report.Period.EndDate.ToString("dd.MM.yyyy")</p>
+                <header class="@(_personnelGroup == 1 ? "ot-approval-heading" : null)">
+                    @if (_personnelGroup == 1)
+                    {
+                        <div class="ot-approval-crest"><img src="/images/tskgv-amblem.png" alt="Türk Silahlı Kuvvetlerini Güçlendirme Vakfı amblemi" /></div>
+                    }
+                    <div class="text-center">
+                        <h4>@(_personnelGroup == 2 ? "KADRO HARİCİ PERSONEL FAZLA ÇALIŞMA ÇİZELGESİ" : _personnelGroup == 0 ? "PERSONEL TİPİ TANIMLANMAMIŞ KAYITLAR" : "FAZLA ÇALIŞMA ONAY BELGESİ")</h4>
+                        @if (_personnelGroup == 2) { <p><strong>Kurum: @(SelectedInstitutionName.Length == 0 ? "Kurum bilgisi eksik" : SelectedInstitutionName)</strong></p> }
+                        <p>@_report.Period.Name · @_report.Period.StartDate.ToString("dd.MM.yyyy") – @_report.Period.EndDate.ToString("dd.MM.yyyy")</p>
+                    </div>
+                </header>
                 <table class="table table-bordered table-sm ot-approval-table">
                     <colgroup><col style="width: 5%;" /><col style="width: 18%;" /><col style="width: 15%;" /><col style="width: 12%;" /><col style="width: 12%;" /><col style="width: 12%;" /><col style="width: 26%;" /></colgroup>
                     <thead><tr><th>Sıra No</th><th>Adı Soyadı</th><th>Ünvanı</th><th>Normal Mesai Başlama Saati</th><th>Normal Mesai Bitirme Saati</th><th>Fazla Çalışma Süresi</th><th>Fazla Çalışmayı Gerektiren Sebepler</th></tr></thead>
@@ -86,7 +95,7 @@
                         var entries = _report.Entries.Where(x => x.PersonelId == person.PersonelId).OrderBy(x => x.WorkDate).ToList();
                         var info = entries.FirstOrDefault();
                         var normalStart = info?.NormalWeeklyMinutes switch { 2400 => "08:00", 2700 => "07:00", _ => "—" };
-                        <tr><td>@(++index)</td><td>@person.FullName</td><td>@info?.Title</td><td>@normalStart</td><td>17:00</td><td>@OvertimeDisplay.Duration(person.RoundedMinutes)</td><td class="ot-reason">@string.Join("; ", entries.Select(x => x.Reason).Where(x => !string.IsNullOrWhiteSpace(x)).Distinct())</td></tr>
+                        <tr><td>@(++index)</td><td>@person.FullName</td><td>@info?.Title</td><td>@normalStart</td><td>17:00</td><td>@OvertimeDisplay.Duration(person.RoundedMinutes)</td><td class="ot-reason">@ApprovalReasons(entries)</td></tr>
                     }
                     </tbody>
                     <tfoot><tr><th colspan="5">TOPLAM</th><th>@OvertimeDisplay.Duration(DisplayedResults.Sum(x => x.RoundedMinutes))</th><td></td></tr></tfoot>
@@ -109,6 +118,10 @@
                 {
                     <div class="ot-signatures"><div><div class="ot-signature-date">@($"   /    /{_report.Period.EndDate.Year}")</div><strong>@_report.SummaryDeputyGeneralManagerName</strong><br />Genel Müdür Yardımcısı</div></div>
                 }
+                }
+                @if (_personnelGroup == 1)
+                {
+                    <footer class="ot-document-number">S02.FR22/R0/09.09.2024</footer>
                 }
             </section>
         }
@@ -149,43 +162,47 @@
         {
             @if (_report.Entries.Count == 0) { <section class="ot-sheet"><h4>@_report.Period.Name — Birim Çizelgesi</h4><p>Bu kapsamda onaylı fazla mesai kaydı bulunmamaktadır.</p><p>Belge: @_report.Reference · @_report.Period.StartDate.ToString("dd.MM.yyyy") – @_report.Period.EndDate.ToString("dd.MM.yyyy")</p><div class="ot-signatures"><div>Birim Yöneticisi<br /><br />İmza / Tarih</div><div>İK Teslim<br /><br />İmza / Tarih</div></div></section> }
             @foreach (var person in _report.Entries.OrderBy(x => x.PersonnelType).ThenBy(x => x.FullName).ThenBy(x => x.WorkDate)
-                .GroupBy(x => new { x.PersonelId, x.EffectiveUnitId }))
+                .GroupBy(x => new { x.PersonelId, x.UnitId, x.ApprovalUnitId }))
             {
                 var first = person.First();
-                var signatures = _report.UnitSignatures.GetValueOrDefault(first.EffectiveUnitId) ?? new OvertimeUnitSignatures();
-                <section class="ot-sheet">
-                    <h4 class="text-center ot-monthly-title">@(first.PersonnelType == PersonelTipi.KadroHarici ? "KADRO HARİCİ PERSONEL AYLIK FAZLA ÇALIŞMA ÇİZELGESİ" : "AYLIK FAZLA ÇALIŞMA ÇİZELGESİ")</h4>
-                    <p class="text-center">@_report.Period.Name · @_report.Period.StartDate.ToString("dd.MM.yyyy") – @_report.Period.EndDate.ToString("dd.MM.yyyy")</p>
-                    <p>Adı Soyadı: <strong>@first.FullName</strong><br />Sicil No: @first.SicilNo<br />Birimi: @first.UnitName
-                        @if (first.ApprovalUnitId.HasValue) { <span> · Onay birimi: @first.ApprovalUnitName</span> }
-                        <br />Görevi / Unvanı: @first.Title</p>
-                    @if (first.PersonnelType == PersonelTipi.KadroHarici) { <p>Kurumu: @first.KadroHariciKurum</p> }
-                    <table class="table table-bordered table-sm ot-daily">
-                        <colgroup><col class="ot-day-column" /><col class="ot-interval-column" /><col class="ot-duration-column" /><col class="ot-duration-column" /><col class="ot-sign-column" /><col class="ot-reason-column" /></colgroup>
-                        <thead><tr><th>Gün</th><th>Başlama / Bitiş</th><th>Brüt Süre</th><th>Net Süre</th><th>İmza</th><th>Açıklama / Çalışma Sebebi</th></tr></thead>
-                        <tbody>
-                        @for (var day = _report.Period.StartDate; day <= _report.Period.EndDate; day = day.AddDays(1))
-                        {
-                            var entry = person.SingleOrDefault(x => x.WorkDate.Date == day.Date);
-                            var gross = entry?.Intervals.Sum(x => x.EndMinute - x.StartMinute) ?? 0;
-                            var net = OvertimeCalculator.NetMinutes(day, entry?.Intervals ?? [], _report.PublicHolidays, _report.PublicHolidayStartMinutes);
-                            <tr><td>@day.ToString("dd.MM.yyyy")</td><td>@(entry is null ? "" : string.Join(" / ", entry.Intervals.OrderBy(x => x.StartMinute).Select(x => $"{OvertimeDisplay.Duration(x.StartMinute)}–{OvertimeDisplay.Duration(x.EndMinute)}")))</td><td>@(entry is null ? "" : OvertimeDisplay.Duration(gross))</td><td>@(entry is null ? "" : OvertimeDisplay.Duration(net))</td><td></td><td class="ot-reason">@entry?.Reason</td></tr>
-                        }
-                        </tbody>
-                        <tfoot><tr><th colspan="2">GENEL TOPLAM</th><td>@OvertimeDisplay.Duration(person.Sum(x => x.Intervals.Sum(i => i.EndMinute - i.StartMinute)))</td><td>@OvertimeDisplay.Duration(person.Sum(x => OvertimeCalculator.NetMinutes(x.WorkDate, x.Intervals, _report.PublicHolidays, _report.PublicHolidayStartMinutes)))</td><td colspan="2"></td></tr></tfoot>
-                    </table>
-                    <div class="ot-signatures">
-                        @if (_report.ShowDelegateSignature(signatures))
-                        {
-                            <div><strong>@_report.DelegateName</strong><br />@_report.DelegateDuty</div>
-                        }
-                        <div><strong>@signatures.ManagerName</strong><br />@signatures.ManagerDuty</div>
-                        @if (!string.IsNullOrWhiteSpace(signatures.DeputyGeneralManagerName) &&
-                             (signatures.ManagerId == null || signatures.ManagerId != signatures.DeputyGeneralManagerId))
-                        {
-                            <div><strong>@signatures.DeputyGeneralManagerName</strong><br />Genel Müdür Yardımcısı</div>
-                        }
+                <section class="ot-sheet ot-monthly-sheet">
+                    <div class="ot-monthly-content" data-person="@first.FullName">
+                        <h4 class="text-center ot-monthly-title">@(first.PersonnelType == PersonelTipi.KadroHarici ? "KADRO HARİCİ PERSONEL AYLIK FAZLA ÇALIŞMA ÇİZELGESİ" : "AYLIK FAZLA ÇALIŞMA ÇİZELGESİ")</h4>
+                        <p class="text-center">@_report.Period.Name · @_report.Period.StartDate.ToString("dd.MM.yyyy") – @_report.Period.EndDate.ToString("dd.MM.yyyy")</p>
+                        <p>Adı Soyadı: <strong>@first.FullName</strong><br />Sicil No: @first.SicilNo<br />Birimi: @first.UnitName
+                            @if (first.ApprovalUnitId.HasValue) { <span> · Onay birimi: @first.ApprovalUnitName</span> }
+                            <br />Görevi / Unvanı: @first.Title</p>
+                        @if (first.PersonnelType == PersonelTipi.KadroHarici) { <p>Kurumu: @first.KadroHariciKurum</p> }
+                        <table class="table table-bordered table-sm ot-daily">
+                            <colgroup><col class="ot-day-column" /><col class="ot-interval-column" /><col class="ot-duration-column" /><col class="ot-duration-column" /><col class="ot-sign-column" /><col class="ot-reason-column" /></colgroup>
+                            <thead><tr><th>Gün</th><th>Başlama / Bitiş</th><th>Brüt Süre</th><th>Net Süre</th><th>İmza</th><th>Açıklama / Çalışma Sebebi</th></tr></thead>
+                            <tbody>
+                            @foreach (var entry in person)
+                            {
+                                var isWeekendOrHoliday = entry.WorkDate.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday
+                                    || _report.PublicHolidays.Contains(entry.WorkDate.Date);
+                                var gross = entry.Intervals.Sum(x => x.EndMinute - x.StartMinute);
+                                var net = OvertimeCalculator.NetMinutes(entry.WorkDate, entry.Intervals, _report.PublicHolidays, _report.PublicHolidayStartMinutes);
+                                <tr class="@(isWeekendOrHoliday ? "ot-weekend-or-holiday" : null)">
+                                    <td>@entry.WorkDate.ToString("dd.MM.yyyy")</td>
+                                    <td>@string.Join(" / ", entry.Intervals.OrderBy(x => x.StartMinute).Select(x => $"{OvertimeDisplay.Duration(x.StartMinute)}–{OvertimeDisplay.Duration(x.EndMinute)}"))</td>
+                                    <td>@OvertimeDisplay.Duration(gross)</td>
+                                    <td>@OvertimeDisplay.Duration(net)</td>
+                                    <td></td>
+                                    <td class="ot-reason">@entry.Reason</td>
+                                </tr>
+                            }
+                            </tbody>
+                            <tfoot><tr><th colspan="2">GENEL TOPLAM</th><td>@OvertimeDisplay.Duration(person.Sum(x => x.Intervals.Sum(i => i.EndMinute - i.StartMinute)))</td><td>@OvertimeDisplay.Duration(person.Sum(x => OvertimeCalculator.NetMinutes(x.WorkDate, x.Intervals, _report.PublicHolidays, _report.PublicHolidayStartMinutes)))</td><td colspan="2"></td></tr></tfoot>
+                        </table>
+                        <div class="ot-signatures">
+                            @foreach (var signer in _report.MonthlySignatures(first))
+                            {
+                                <div><strong>@signer.Name</strong><br />@signer.Duty</div>
+                            }
+                        </div>
                     </div>
+                    <footer class="ot-document-number">S02.FR21/R0/09.09.2024</footer>
                 </section>
             }
         }
@@ -241,6 +258,14 @@
     private OvertimeReport? _report;
     private string ReportTitle => _report is null ? "Fazla Mesai Çizelgesi" : $"Fazla Mesai Çizelgesi - {_report.Period.Name}";
     private bool _busy, _reload;
+    private static readonly StringComparer ReasonComparer = StringComparer.Create(CultureInfo.GetCultureInfo("tr-TR"), ignoreCase: true);
+
+    private static string ApprovalReasons(IEnumerable<OvertimeEntry> entries)
+        => string.Join("; ", entries
+            .Where(entry => !string.IsNullOrWhiteSpace(entry.Reason))
+            .Select(entry => string.Join(" ", entry.Reason.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)))
+            .DistinctBy(reason => reason.TrimEnd('.', ' '), ReasonComparer));
+
     protected override void OnParametersSet() { _personnelGroup = PersonnelGroup is 0 or 1 or 2 ? PersonnelGroup.Value : 1; _institutionKey = Institution is null ? null : PersonnelInstitution.Key(Institution); _reload = true; }
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {

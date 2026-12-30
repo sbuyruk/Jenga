@@ -20,4 +20,5 @@ FROM (VALUES (N'Personel_Table'), (N'IsBilgileri_Table'), (N'PersonelAlternatifB
 
 SELECT Tablo, Alan, CASE WHEN COL_LENGTH(N'dbo.' + Tablo, Alan) IS NULL THEN N'YOK' ELSE N'VAR' END AS Durum
 FROM (VALUES (N'OvertimeEntry_Table', N'ApprovalUnitId'), (N'OvertimeEntry_Table', N'ApprovalUnitName'),
+             (N'OvertimeDelegation_Table', N'IsSigner'),
              (N'OvertimeDelivery_Table', N'SignaturesJson')) required(Tablo, Alan);

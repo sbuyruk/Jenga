@@ -8,6 +8,7 @@ using Jenga.BlazorUI.Services.Common.Toast;
 using Jenga.DataAccess.Services.IKYS;
 using Jenga.Models.Enums;
 using Jenga.Models.IKYS;
+using Jenga.Utility.Results;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.HtmlRendering.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,6 +20,45 @@ namespace Jenga.BlazorUI.Tests;
 
 public sealed class OvertimeReportTests
 {
+    [Fact]
+    public async Task DelegationPageOffersSignerChoiceOnlyForTargetsWithMultipleDelegates()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton<IJSRuntime, TestJs>();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new TestRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var page = new OvertimeDelegationsPage();
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var service = DispatchProxy.Create<IOvertimeService, SignerService>();
+            typeof(OvertimeDelegationsPage).GetProperty("Overtime", flags)!.SetValue(page, service);
+            await (Task)typeof(OvertimeDelegationsPage).GetMethod("LoadAsync", flags)!.Invoke(page, null)!;
+            var root = renderer.BeginRenderingComponent(page, ParameterView.Empty);
+            await root.QuiescenceTask;
+            var html = WebUtility.HtmlDecode(root.ToHtmlString());
+            var select = Regex.Match(html, """<select id="ot-signer-1".*?</select>""", RegexOptions.Singleline).Value;
+            Assert.Contains("Ali Yetkili", select);
+            Assert.Matches("<option[^>]*selected[^>]*>Zeynep Yetkili", select);
+            Assert.DoesNotContain("ot-signer-2", html);
+            Assert.Matches("<button[^>]*disabled[^>]*>İmza Yetkilisini Kaydet</button>", html);
+        });
+    }
+
+    public class SignerService : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod?.Name != nameof(IOvertimeService.GetDelegationsAsync)) throw new InvalidOperationException();
+            return Task.FromResult(Result.Success(new OvertimeDelegationAdminData
+            {
+                People = [new(1, "Birinci Personel", "", 1), new(2, "İkinci Personel", "", 2),
+                    new(3, "Ali Yetkili", "ali", 3), new(4, "Zeynep Yetkili", "zeynep", 4)],
+                Assignments = [new(3, 1, false), new(4, 1, true), new(3, 2, true)]
+            }));
+        }
+    }
+
     [Fact]
     public async Task EditAssignmentOpensPrefilledDialogAndCancelReturnsToNewAssignment()
     {
@@ -83,6 +123,127 @@ public sealed class OvertimeReportTests
             Assert.Contains("Onay birimi: Özel Kalem", html);
             Assert.Single(Regex.Matches(html, ">Onayla</button>"));
         });
+    }
+
+    [Fact]
+    public async Task DelegatedEntryCanContinueAfterDraftAndSubmissionThenCloseWithoutKeepingTheSelection()
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton<IJSRuntime, TestJs>();
+        services.AddSingleton<IToastService, ToastService>();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new TestRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var page = new OvertimePage();
+            var service = DispatchProxy.Create<IOvertimeService, EntryService>();
+            var stub = (EntryService)service;
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var type = typeof(OvertimePage);
+            type.GetProperty("Overtime", flags)!.SetValue(page, service);
+            type.GetProperty("ToastService", flags)!.SetValue(page, provider.GetRequiredService<IToastService>());
+            type.GetField("_workspace", flags)!.SetValue(page, stub.Workspace);
+            type.GetField("_scope", flags)!.SetValue(page, "delegated");
+            type.GetField("_busy", flags)!.SetValue(page, false);
+            type.GetMethod("NewEntry", flags)!.Invoke(page, null);
+            OvertimeEntryInput Edit() => (OvertimeEntryInput)type.GetField("_edit", flags)!.GetValue(page)!;
+            var root = renderer.BeginRenderingComponent(page, ParameterView.Empty);
+            await root.QuiescenceTask;
+            string Html() => WebUtility.HtmlDecode(root.ToHtmlString());
+            async Task Save(bool submit, bool keep)
+            {
+                await (Task)type.GetMethod("SaveEntry", flags)!.Invoke(page, [(submit, keep)])!;
+                await page.SetParametersAsync(ParameterView.Empty);
+            }
+
+            Assert.Contains("Aynı personelle devam et", Html());
+            Assert.DoesNotMatch("""id="ot-entry-continue"[^>]*checked""", Html());
+            var first = Edit();
+            first.PersonelIds.Add(7);
+            first.WorkDate = new(2026, 12, 10);
+            first.EndWorkDate = first.WorkDate;
+            first.Reason = "İlk görev";
+            first.NotifyByEmail = false;
+            first.Intervals[0].Start = new(18, 0);
+            await Save(false, true);
+            Assert.NotSame(first, Edit());
+            Assert.Equal([7], Edit().PersonelIds);
+            Assert.Equal(first.WorkDate.AddDays(1), Edit().WorkDate);
+            Assert.Equal(Edit().WorkDate, Edit().EndWorkDate);
+            Assert.Equal("", Edit().Reason);
+            Assert.False(Edit().NotifyByEmail);
+            Assert.Equal(new TimeOnly(17, 0), Assert.Single(Edit().Intervals).Start);
+            Assert.Contains("Ali Test", Html());
+            Assert.Contains("Seçimi temizle", Html());
+            Assert.Matches("""id="ot-entry-continue"[^>]*checked""", Html());
+
+            Edit().Reason = "İkinci görev";
+            Edit().EndWorkDate = Edit().WorkDate.AddDays(1);
+            Edit().Intervals[0].End = new(1, 0);
+            await Save(true, true);
+            Assert.Equal(first.WorkDate.AddDays(3), Edit().WorkDate);
+            Assert.Equal([7], Edit().PersonelIds);
+            Edit().Reason = "Üçüncü görev";
+            await Save(true, false);
+            Assert.DoesNotContain("ot-entry-continue", Html());
+            Assert.Equal([false, true, true], stub.Submissions);
+            type.GetMethod("NewEntry", flags)!.Invoke(page, null);
+            Assert.Empty(Edit().PersonelIds);
+        });
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ContinueEntryRequiresSuccessfulSaveAndAuthorizationForTheWholeSelection(bool failed, bool revoked)
+    {
+        var page = new OvertimePage();
+        var service = DispatchProxy.Create<IOvertimeService, EntryService>();
+        var stub = (EntryService)service;
+        stub.FailSave = failed;
+        if (!revoked) stub.Workspace.DelegatedPeople.Add(new(8, "Ayşe Test", "", 2));
+        var original = new OvertimeEntryInput
+        {
+            PersonelIds = [7, 8], Reason = "Gece görevi", WorkDate = new(2026, 12, 10), EndWorkDate = new(2026, 12, 11),
+            Intervals = [new() { Start = new(20, 0), End = TimeOnly.MinValue, EndsNextDay = true }]
+        };
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        var type = typeof(OvertimePage);
+        type.GetProperty("Overtime", flags)!.SetValue(page, service);
+        type.GetProperty("ToastService", flags)!.SetValue(page, new ToastService());
+        type.GetField("_scope", flags)!.SetValue(page, "delegated");
+        type.GetField("_busy", flags)!.SetValue(page, false);
+        type.GetField("_editing", flags)!.SetValue(page, true);
+        type.GetField("_edit", flags)!.SetValue(page, original);
+        await (Task)type.GetMethod("SaveEntry", flags)!.Invoke(page, [(false, true)])!;
+        var current = (OvertimeEntryInput)type.GetField("_edit", flags)!.GetValue(page)!;
+        Assert.Equal(!revoked, (bool)type.GetField("_editing", flags)!.GetValue(page)!);
+        if (failed || revoked)
+            Assert.Same(original, current);
+        else
+        {
+            Assert.Equal(original.EndWorkDate, current.WorkDate);
+            Assert.Equal([7, 8], current.PersonelIds);
+            Assert.Empty(current.Reason);
+        }
+    }
+
+    public class EntryService : DispatchProxy
+    {
+        public bool FailSave { get; set; }
+        public OvertimeWorkspace Workspace { get; } = new() { DelegatedPeople = [new(7, "Ali Test", "", 1)] };
+        public List<bool> Submissions { get; } = [];
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod?.Name == nameof(IOvertimeService.LoadAsync)) return Task.FromResult(Result.Success(Workspace));
+            if (targetMethod?.Name != nameof(IOvertimeService.SaveEntriesAsync)) throw new InvalidOperationException(targetMethod?.Name);
+            if (FailSave) return Task.FromResult(Result.Failure<List<int>>(Error.Validation("Kayıt oluşturulamadı.")));
+            var input = (OvertimeEntryInput)args![0]!;
+            Submissions.Add(input.Submit);
+            return Task.FromResult(Result.Success(input.PersonelIds.ToList()));
+        }
     }
 
     [Fact]
@@ -337,6 +498,11 @@ public sealed class OvertimeReportTests
         foreach (var other in new[] { "Kadrolu Test", "Harici Test", "Tipsiz Test" }.Where(x => x != expectedName))
             Assert.DoesNotContain(other, html);
         Assert.Matches($"<th[^>]*>{System.Text.RegularExpressions.Regex.Escape(total)}</th>", html);
+        Assert.Equal(group == 1, html.Contains("/images/tskgv-amblem.png"));
+        Assert.Equal(group == 1, html.Contains("S02.FR22/R0/09.09.2024"));
+        Assert.DoesNotContain("S02.FR21/R0/09.09.2024", html);
+        if (group == 1)
+            Assert.Contains("FAZLA ÇALIŞMA ONAY BELGESİ", html);
         if (group == 2)
         {
             Assert.Contains("KADRO HARİCİ PERSONEL FAZLA ÇALIŞMA ÇİZELGESİ", html);
@@ -440,9 +606,10 @@ public sealed class OvertimeReportTests
         {
             Period = new() { StartDate = date, EndDate = date },
             DelegatePersonelId = delegateId, DelegateName = "Amir Test", DelegateDuty = "Özel Kalem Müdürü",
+            EntrySigners = { [93] = new(delegateId, "Amir Test", "Özel Kalem Müdürü") },
             Entries = [new() { PersonelId = 93, UnitId = 1, ApprovalUnitId = 2, WorkDate = date }],
             UnitSignatures = { [2] = new() { ManagerId = managerId, ManagerName = "Amir Test",
-                ManagerDuty = "Özel Kalem Müdürü", DeputyGeneralManagerId = 12, DeputyGeneralManagerName = "Üst Test" } }
+                ManagerDuty = "Özel Kalem Müdürü", HomeUnitDeputies = { [1] = new(12, "Üst Test", "Genel Müdür Yardımcısı") } } }
         };
         var html = await RenderAsync(report, 1);
         Assert.Equal(expectedCount, Regex.Matches(html, "Amir Test").Count);
@@ -459,7 +626,8 @@ public sealed class OvertimeReportTests
         report.Entries.Add(new() { PersonelId = 93, UnitId = 1, UnitName = "İdari İşler", ApprovalUnitId = 2,
             ApprovalUnitName = "Özel Kalem", WorkDate = date.AddDays(1), Reason = "İkinci görev" });
         report.UnitSignatures[1] = new() { ManagerName = "İlk amir" };
-        report.UnitSignatures[2] = new() { ManagerName = "İkinci amir", DeputyGeneralManagerName = "Üst amir" };
+        report.UnitSignatures[2] = new() { ManagerName = "İkinci amir", DeputyGeneralManagerName = "Alternatif birimin GMY'si",
+            HomeUnitDeputies = { [1] = new(12, "Üst amir", "Genel Müdür Yardımcısı") } };
         var sheets = (await RenderAsync(report, 1)).Split("AYLIK FAZLA ÇALIŞMA ÇİZELGESİ");
         Assert.Equal(3, sheets.Length);
         Assert.Contains("İlk görev", sheets[1]);
@@ -470,14 +638,104 @@ public sealed class OvertimeReportTests
         Assert.Contains("İkinci görev", sheets[2]);
         Assert.Contains("İkinci amir", sheets[2]);
         Assert.Contains("Üst amir", sheets[2]);
+        Assert.DoesNotContain("Alternatif birimin GMY'si", sheets[2]);
         Assert.DoesNotContain("İlk", sheets[2]);
     }
 
+    [Fact]
+    public async Task AlternativeSheetsUseEachWorkersDelegateAndHomeDeputyInOrder()
+    {
+        var report = new OvertimeReport
+        {
+            Entries = [
+                new() { PersonelId = 1, FullName = "Ali", UnitId = 10, ApprovalUnitId = 30 },
+                new() { PersonelId = 2, FullName = "Burcu", UnitId = 20, ApprovalUnitId = 30 }
+            ],
+            EntrySigners = { [1] = new(3, "Giriş yetkilisi", "Uzman") },
+            UnitSignatures = { [30] = new() {
+                ManagerId = 4, ManagerName = "Alternatif amir", DeputyGeneralManagerName = "Yanlış GMY",
+                HomeUnitDeputies = { [10] = new(5, "Asıl GMY", "Genel Müdür Yardımcısı"), [20] = null }
+            } }
+        };
+        var html = await RenderAsync(report, 1);
+        var sheets = html.Split("AYLIK FAZLA ÇALIŞMA ÇİZELGESİ");
+        Assert.DoesNotContain("Yanlış GMY", html);
+        Assert.Matches("(?s)Giriş yetkilisi.*Alternatif amir.*Asıl GMY", sheets[1]);
+        Assert.Contains("Alternatif amir", sheets[2]);
+        Assert.DoesNotContain("Giriş yetkilisi", sheets[2]);
+        Assert.DoesNotContain("Genel Müdür Yardımcısı", sheets[2]);
+    }
+
+    [Fact]
+    public async Task AlternativeSheetUsesSelectedSignerRegardlessOfViewerAndAvoidsDuplicateDeputy()
+    {
+        var report = new OvertimeReport
+        {
+            Entries = [new() { PersonelId = 1, UnitId = 10, ApprovalUnitId = 30 }],
+            DelegatePersonelId = 3, DelegateName = "Birinci Yetkili",
+            EntrySigners = { [1] = new(4, "İkinci Yetkili", "Uzman") },
+            UnitSignatures = { [30] = new() { HomeUnitDeputies = { [10] = new(5, "Üst Amir", "Genel Müdür Yardımcısı") } } }
+        };
+        var html = await RenderAsync(report, 1);
+        Assert.DoesNotContain("Birim yöneticisi tanımlanmamış", html);
+        Assert.Single(Regex.Matches(html, "Üst Amir"));
+        Assert.DoesNotContain("Birinci Yetkili", html);
+        Assert.Single(Regex.Matches(html, "İkinci Yetkili"));
+
+        report.EntrySigners[1] = new(5, "Üst Amir", "Genel Müdür Yardımcısı");
+        html = await RenderAsync(report, 1);
+        Assert.Single(Regex.Matches(html, "Üst Amir"));
+        Assert.DoesNotContain("Yetkili", html);
+    }
+
+    [Fact]
+    public async Task MonthlySheetsShowEachPersonsNameAndDocumentNumber()
+    {
+        var report = new OvertimeReport
+        {
+            DelegatePersonelId = 8, DelegateName = "Yetkili Test",
+            Entries = [
+                new() { PersonelId = 76, FullName = "Ali Yılmaz", UnitId = 1 },
+                new() { PersonelId = 93, FullName = "Deniz Aydın", UnitId = 1 }
+            ]
+        };
+
+        var html = await RenderAsync(report, 1);
+        var names = Regex.Matches(html, "data-person=\"([^\"]+)\"");
+        Assert.Equal(["Ali Yılmaz", "Deniz Aydın"], names.Select(x => x.Groups[1].Value));
+        Assert.Equal(2, Regex.Matches(html, @"<footer[^>]*>S02\.FR21/R0/09\.09\.2024</footer>").Count);
+        Assert.DoesNotContain("S02.FR22/R0/09.09.2024", html);
+    }
+
+    [Fact]
+    public async Task DelegatedChartOnlyListsRecordedDaysInDateOrderAndKeepsPeriodAndTotals()
+    {
+        var monday = new DateTime(2026, 11, 23);
+        var report = new OvertimeReport
+        {
+            Period = new() { StartDate = monday, EndDate = monday.AddDays(6) },
+            DelegatePersonelId = 8, DelegateName = "Yetkili Test",
+            Entries = [
+                new() { PersonelId = 76, UnitId = 1, WorkDate = monday.AddDays(5),
+                    Intervals = [new() { StartMinute = 600, EndMinute = 780 }] },
+                new() { PersonelId = 76, UnitId = 1, WorkDate = monday.AddDays(1),
+                    Intervals = [new() { StartMinute = 1020, EndMinute = 1080 }] }
+            ]
+        };
+
+        var html = await RenderAsync(report, 1);
+        Assert.Contains("23.11.2026 – 29.11.2026", html);
+        var days = Regex.Matches(html, @"<td[^>]*>(\d{2}\.\d{2}\.\d{4})</td>");
+        Assert.Equal(["24.11.2026", "28.11.2026"], days.Select(x => x.Groups[1].Value));
+        Assert.Matches(@"GENEL TOPLAM</th>\s*<td[^>]*>4:00</td>\s*<td[^>]*>3:45</td>", html);
+    }
+
     [Theory]
-    [InlineData(0, false, "3:00")]
-    [InlineData(5, false, "2:45")]
-    [InlineData(0, true, "2:45")]
-    public async Task DailyChartShowsGrossAndNetWithRestOnlyOnWeekendOrPublicHoliday(int dayOffset, bool holiday, string net)
+    [InlineData(0, false, "3:00", false)]
+    [InlineData(5, false, "2:45", true)]
+    [InlineData(6, false, "2:45", true)]
+    [InlineData(0, true, "2:45", true)]
+    public async Task DailyChartShowsGrossAndNetAndShadesWeekendsAndPublicHolidays(int dayOffset, bool holiday, string net, bool shaded)
     {
         var monday = new DateTime(2026, 11, 23);
         var day = monday.AddDays(dayOffset);
@@ -488,6 +746,7 @@ public sealed class OvertimeReportTests
         var html = await RenderAsync(report, 1);
         Assert.Contains("Brüt Süre", html);
         Assert.Contains("Net Süre", html);
+        Assert.Equal(shaded, html.Contains("ot-weekend-or-holiday"));
         Assert.Matches($"<td[^>]*>3:00</td>\\s*<td[^>]*>{net}</td>", html);
     }
 
@@ -508,6 +767,28 @@ public sealed class OvertimeReportTests
         Assert.Contains("Birinci Kurum Örnek", html[heading..]);
         Assert.Contains("İkinci Kurum Örnek", html[heading..]);
         Assert.DoesNotContain(">Yazdır</button>", html);
+    }
+
+    [Fact]
+    public async Task ApprovalListShowsEachReasonOncePerPersonInWorkDateOrder()
+    {
+        var date = new DateTime(2026, 12, 1);
+        var report = new OvertimeReport { CanSeeSummary = true };
+        report.Results.AddRange([
+            new() { PersonelId = 1, FullName = "Ali", PersonnelType = PersonelTipi.Kadrolu, RoundedMinutes = 180 },
+            new() { PersonelId = 2, FullName = "Ayşe", PersonnelType = PersonelTipi.Kadrolu, RoundedMinutes = 60 }
+        ]);
+        report.Entries.AddRange([
+            new() { PersonelId = 1, WorkDate = date.AddDays(2), Reason = "İZİN  KAYITLARI." },
+            new() { PersonelId = 1, WorkDate = date, Reason = " İzin\tkayıtları " },
+            new() { PersonelId = 1, WorkDate = date.AddDays(1), Reason = "Bordro kontrolü" },
+            new() { PersonelId = 1, WorkDate = date.AddDays(3), Reason = "  " },
+            new() { PersonelId = 2, WorkDate = date, Reason = "İzin kayıtları" }
+        ]);
+
+        var html = await RenderAsync(report, 1);
+        var reasons = Regex.Matches(html, """<td class="ot-reason"[^>]*>(.*?)</td>""", RegexOptions.Singleline);
+        Assert.Equal(["İzin kayıtları; Bordro kontrolü", "İzin kayıtları"], reasons.Select(x => x.Groups[1].Value));
     }
 
     [Fact]

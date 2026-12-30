@@ -183,6 +183,8 @@ namespace Jenga.DataAccess.Data
             modelBuilder.Entity<AlternativeUnit>().HasOne<Personel>().WithMany().HasForeignKey(x => x.PersonelId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<AlternativeUnit>().HasOne<BirimTanim>().WithMany().HasForeignKey(x => x.UnitId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<OvertimeDelegation>().HasIndex(x => new { x.DelegatePersonelId, x.TargetPersonelId }).IsUnique();
+            modelBuilder.Entity<OvertimeDelegation>().HasIndex(x => x.TargetPersonelId)
+                .HasDatabaseName("UX_OvertimeDelegation_Signer").IsUnique().HasFilter("[IsSigner] = 1");
             modelBuilder.Entity<OvertimeDelegation>().HasOne<Personel>().WithMany()
                 .HasForeignKey(x => x.DelegatePersonelId).OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<OvertimeDelegation>().HasOne<Personel>().WithMany()
