@@ -62,7 +62,7 @@
                                 <div class="ot-date-card">
                                     <div class="fw-semibold mb-3"><i class="bi bi-play-circle me-2 text-success"></i>Başlangıç</div>
                                     <label class="form-label small" for="ot-entry-start-date">Tarih</label>
-                                    <input id="ot-entry-start-date" type="date" class="form-control mb-3" @bind="Model.WorkDate" @bind:after="StartDateChanged" @ref="_dateInput" />
+                                    <input id="ot-entry-start-date" type="date" class="form-control mb-3" @bind="Model.WorkDate" @bind:after="UpdateEndDate" @ref="_dateInput" />
                                     <label class="form-label small" for="ot-entry-start-time">Saat</label>
                                     <input id="ot-entry-start-time" type="time" class="form-control" value="@First.Start.ToString("HH:mm")" @onchange="e => SetTime(First, true, e)" />
                                 </div>
@@ -71,13 +71,14 @@
                                 <div class="ot-date-card">
                                     <div class="fw-semibold mb-3"><i class="bi bi-stop-circle me-2 text-success"></i>Bitiş</div>
                                     <label class="form-label small" for="ot-entry-end-date">Tarih</label>
-                                    <input id="ot-entry-end-date" type="date" class="form-control mb-3" min="@Model.WorkDate.ToString("yyyy-MM-dd")" @bind="Model.EndWorkDate" />
+                                    <input id="ot-entry-end-date" type="date" class="form-control mb-3" min="@Model.WorkDate.ToString("yyyy-MM-dd")" @bind="Model.EndWorkDate" readonly="@First.EndsNextDay" />
                                     <label class="form-label small" for="ot-entry-end-time">Saat</label>
                                     <input id="ot-entry-end-time" type="time" class="form-control" value="@First.End.ToString("HH:mm")" @onchange="e => SetTime(First, false, e)" />
+                                    @OvernightNotice(First)
                                 </div>
                             </div>
                         </div>
-                        <p class="small text-muted mt-2 mb-3">Gece yarısını geçiyorsanız bitiş tarihini bir sonraki gün seçin.</p>
+                        <p class="small text-muted mt-2 mb-3">Bitiş saati başlangıçtan erkense çalışma ertesi güne kadar sürer. Gece yarısından sonraki süre ertesi güne kaydedilir.</p>
                         <p class="small text-muted mb-3">Normal iş günlerinde 08:00’e kadar, 12:00–13:00 arasında ve 16:00’dan itibaren çalıştığınız süreleri girebilirsiniz. Ayrı çalışmaları ayrı saat aralıklarıyla ekleyin. Yarım gün resmî tatillerde tatilin başladığı saatten itibaren de giriş yapabilirsiniz. Hafta sonu ve tam gün resmî tatillerde saat sınırı uygulanmaz.</p>
 
                         @foreach (var interval in Model.Intervals.Skip(1).ToList())
@@ -91,9 +92,10 @@
                                     <div class="col-6"><label class="form-label small">Başlangıç saati<input type="time" class="form-control" value="@interval.Start.ToString("HH:mm")" @onchange="e => SetTime(interval, true, e)" /></label></div>
                                     <div class="col-6"><label class="form-label small">Bitiş saati<input type="time" class="form-control" value="@interval.End.ToString("HH:mm")" @onchange="e => SetTime(interval, false, e)" /></label></div>
                                 </div>
+                                @OvernightNotice(interval)
                             </div>
                         }
-                        @if (Model.EndWorkDate?.Date == Model.WorkDate.Date && Model.Intervals.Count < 12)
+                        @if (Model.Intervals.Count < 12)
                         { <button type="button" class="btn btn-link px-0 pt-0 mb-3 text-decoration-none" @onclick="AddInterval"><i class="bi bi-plus-circle me-1"></i>Aynı güne başka saat aralığı ekle</button> }
 
                         <div class="mb-3">
@@ -149,7 +151,6 @@
     private OvertimeEntryInput? _loadedModel;
     private bool _wasOpen, _focusPending;
     private bool _continueWithPeople, _showSelection;
-    private DateTime _previousStart;
     private ElementReference _dateInput;
     private ElementReference _personInput;
     private string _personSearch = "";
@@ -169,13 +170,23 @@
     }
     private OvertimeTimeInput First => Model.Intervals[0];
 
+    private RenderFragment OvernightNotice(OvertimeTimeInput interval) => @<div role="status">
+        @if (interval.EndsNextDay && Model.WorkDate.Date < DateTime.MaxValue.Date &&
+             !_invalidTimes.Contains((interval, true)) && !_invalidTimes.Contains((interval, false)))
+        {
+            <div class="d-flex flex-wrap align-items-center gap-2 mt-2 px-2 py-1 rounded bg-info-subtle text-info-emphasis small">
+                <span class="fw-semibold"><i class="bi bi-moon-stars-fill me-1" aria-hidden="true"></i>@(interval.End == TimeOnly.MinValue ? "Gece yarısında bitiyor" : "Ertesi güne sarkıyor")</span>
+                <span>@Model.WorkDate.AddDays(1).ToString("dd.MM.yyyy") @interval.End.ToString("HH:mm")</span>
+            </div>
+        }
+    </div>;
+
     protected override void OnParametersSet()
     {
         if (IsOpen && (!_wasOpen || !ReferenceEquals(_loadedModel, Model)))
         {
             if (Model.Intervals.Count == 0) Model.Intervals.Add(new());
-            Model.EndWorkDate ??= Model.WorkDate.Date.AddDays(First.EndsNextDay ? 1 : 0);
-            _previousStart = Model.WorkDate.Date;
+            if (Model.EndWorkDate is null || First.EndsNextDay) UpdateEndDate();
             _invalidTimes.Clear();
             _personSearch = "";
             _showSelection = RequirePersonSelection && Model.Id == 0 && Model.PersonelIds.Count > 0;
@@ -196,11 +207,10 @@
         }
     }
 
-    private void StartDateChanged()
+    private void UpdateEndDate()
     {
-        if (Model.EndWorkDate?.Date == _previousStart || Model.EndWorkDate?.Date < Model.WorkDate.Date)
-            Model.EndWorkDate = Model.WorkDate.Date;
-        _previousStart = Model.WorkDate.Date;
+        Model.EndWorkDate = First.EndsNextDay && Model.WorkDate.Date < DateTime.MaxValue.Date
+            ? Model.WorkDate.Date.AddDays(1) : Model.WorkDate.Date;
     }
 
     private void SetTime(OvertimeTimeInput row, bool start, ChangeEventArgs args)
@@ -209,37 +219,25 @@
         {
             _invalidTimes.Remove((row, start));
             if (start) row.Start = time; else row.End = time;
+            if (row == First) UpdateEndDate();
         }
         else _invalidTimes.Add((row, start));
     }
 
     private void AddInterval()
     {
-        var start = Model.Intervals.Last().End;
+        var last = Model.Intervals[^1];
+        var start = last.EndsNextDay ? new TimeOnly(17, 0) : last.End;
         Model.Intervals.Add(new() { Start = start, End = start.AddHours(1) });
     }
 
-    private int? TotalMinutes
-    {
-        get
-        {
-            if (Model.EndWorkDate is null || _invalidTimes.Any(x => Model.Intervals.Contains(x.Row))) return null;
-            var start = Model.WorkDate.Date.AddMinutes(First.StartMinute);
-            var end = Model.EndWorkDate.Value.Date.AddMinutes(First.End.Hour * 60 + First.End.Minute);
-            var duration = end - start;
-            if (duration <= TimeSpan.Zero || duration > TimeSpan.FromHours(24)) return null;
-            if (Model.Intervals.Count > 1 && Model.EndWorkDate.Value.Date != Model.WorkDate.Date) return null;
-            var total = (int)duration.TotalMinutes;
-            foreach (var extra in Model.Intervals.Skip(1))
-            {
-                var endMinute = extra.End.Hour * 60 + extra.End.Minute;
-                if (endMinute == 0) endMinute = 1440;
-                if (endMinute <= extra.StartMinute) return null;
-                total += endMinute - extra.StartMinute;
-            }
-            return total;
-        }
-    }
+    private string? IntervalError => Model.EndWorkDate is null || _invalidTimes.Any(x => Model.Intervals.Contains(x.Row))
+        ? "Başlangıç ve bitiş tarihlerini ve saatlerini kontrol edin."
+        : Model.IntervalError();
+
+    private int? TotalMinutes => IntervalError is null
+        ? Model.Intervals.Sum(x => Model.GetEndMinute(x) - x.StartMinute)
+        : null;
 
     private static string DurationText(int minutes) => minutes % 60 == 0 ? $"{minutes / 60} saat" : $"{minutes / 60} saat {minutes % 60} dakika";
 
@@ -248,17 +246,12 @@
         if (IsBusy) return;
         if (RequirePersonSelection && (Model.Id == 0 ? Model.PersonelIds.Count == 0 : !Model.PersonelId.HasValue))
         { ToastService.ShowWarning("Mesaisi girilecek personelleri seçin.", 4000); return; }
-        if (TotalMinutes is null)
+        if (IntervalError is string error)
         {
-            var message = Model.Intervals.Count > 1 && Model.EndWorkDate?.Date != Model.WorkDate.Date
-                ? "Gece yarısını aşan çalışma için tek saat aralığı girin. Ek aralıkları kaldırın veya aynı günün tarihlerini seçin."
-                : "Başlangıç ve bitiş tarih/saatlerini kontrol edin. Bitiş başlangıçtan sonra olmalı; tek aralık 24 saati aşmamalıdır.";
-            ToastService.ShowWarning(message, 6000);
+            ToastService.ShowWarning(error, 6000);
             return;
         }
         if (string.IsNullOrWhiteSpace(Model.Reason)) { ToastService.ShowWarning("Çalışma sebebini kısaca açıklayın.", 4000); return; }
-        First.EndsNextDay = Model.EndWorkDate!.Value.Date > Model.WorkDate.Date;
-        foreach (var extra in Model.Intervals.Skip(1)) extra.EndsNextDay = extra.End == TimeOnly.MinValue;
         await OnSave.InvokeAsync((submit, _continueWithPeople));
     }
 

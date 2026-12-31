@@ -1003,8 +1003,10 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         }
     }
 
-    [Fact]
-    public async Task DelegatedOvernightEntriesKeepNotificationPreferenceForEachPersonAndDay()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DelegatedOvernightEntriesKeepNotificationPreferenceForEachPersonAndDay(bool extraRange)
     {
         var seed = await Reset();
         var targets = new List<int> { seed.Worker, await PersonId("hr") };
@@ -1012,12 +1014,14 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
         var input = Input();
         input.NotifyByEmail = false;
         input.PersonelIds = targets;
-        input.EndWorkDate = input.WorkDate.AddDays(1);
+        input.EndWorkDate = input.WorkDate.AddDays(extraRange ? 0 : 1);
         input.Intervals = [new() { Start = new(22, 0), End = new(2, 0) }];
+        if (extraRange) input.Intervals.Insert(0, new());
         Success(await Service("other").SaveEntriesAsync(input));
         await using var db = database.CreateDbContext();
         var entries = await db.OvertimeEntries.ToListAsync();
         Assert.Equal(4, entries.Count);
+        Assert.Equal(extraRange ? 6 : 4, await db.OvertimeIntervals.CountAsync());
         Assert.All(entries, entry => Assert.False(entry.NotifyByEmail));
         Assert.False(await db.EmailQueue.AnyAsync());
         Assert.Empty(_email.Messages);
@@ -2452,9 +2456,63 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task OvernightConflictRollsBackEveryDayAndHistory(bool editExisting)
+    [InlineData(2, false)]
+    [InlineData(2, true)]
+    [InlineData(0, true)]
+    public async Task ExtraEveningRangeSplitsAtMidnightAndKeepsTheOriginalHours(int endHour, bool editDraft)
+    {
+        await Reset();
+        var worker = Service("worker");
+        var date = new DateTime(2026, 12, 29);
+        var input = Input(date);
+        input.Intervals = [new()];
+        input.EndWorkDate = date;
+        if (editDraft)
+        {
+            input.Submit = false;
+            input.Id = Success(await worker.SaveEntryAsync(input));
+            var draft = Assert.Single(Success(await worker.LoadAsync("mine", date, date)).Entries);
+            input.Version = draft.Version;
+        }
+        input.Intervals.Add(new() { Start = new(22, 0), End = new(endHour, 0) });
+        input.Submit = true;
+        var id = Success(await worker.SaveEntryAsync(input));
+        var entries = Success(await worker.LoadAsync("mine", date, date.AddDays(1))).Entries;
+        Assert.Equal(endHour == 0 ? 1 : 2, entries.Count);
+        var first = Assert.Single(entries, x => x.WorkDate == date);
+        Assert.Equal(id, first.Id);
+        if (editDraft) Assert.Equal(input.Id, id);
+        Assert.Equal([(1020, 1140), (1320, 1440)], first.Intervals.OrderBy(x => x.StartMinute).Select(x => (x.StartMinute, x.EndMinute)));
+        if (endHour != 0)
+        {
+            var second = Assert.Single(entries, x => x.WorkDate == date.AddDays(1));
+            var range = Assert.Single(second.Intervals);
+            Assert.Equal((0, 120), (range.StartMinute, range.EndMinute));
+        }
+        Assert.All(entries, x => Assert.Equal(OvertimeEntryStatus.Pending, x.Status));
+        Assert.Equal((4 + endHour) * 60, entries.SelectMany(x => x.Intervals).Sum(x => x.EndMinute - x.StartMinute));
+    }
+
+    [Theory]
+    [InlineData(18, 2)]
+    [InlineData(22, 22)]
+    [InlineData(22, 9)]
+    public async Task InvalidExtraRangeLeavesBothDaysEmpty(int start, int end)
+    {
+        await Reset();
+        var input = Input(Monday);
+        input.Intervals = [new(), new() { Start = new(start, 0), End = new(end, 0) }];
+        Assert.False((await Service("worker").SaveEntryAsync(input)).IsSuccess);
+        await using var db = database.CreateDbContext();
+        Assert.Empty(await db.OvertimeEntries.ToListAsync());
+        Assert.Empty(await db.OvertimeEvents.ToListAsync());
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task OvernightConflictRollsBackEveryDayAndHistory(bool editExisting, bool extraRange)
     {
         await Reset();
         var worker = Service("worker");
@@ -2473,10 +2531,12 @@ public sealed class OvertimeWorkflowTests(OvertimeDatabase database) : IClassFix
             input.Version = entry.Version;
             previousVersion = entry.Version;
         }
-        input.EndWorkDate = Monday.AddDays(5);
+        input.EndWorkDate = input.WorkDate.AddDays(extraRange ? 0 : 1);
         input.Intervals = [new() { Start = new(22, 0), End = new(6, 0) }];
-
-        Assert.False((await worker.SaveEntryAsync(input)).IsSuccess);
+        if (extraRange) input.Intervals.Insert(0, new());
+        var result = await worker.SaveEntryAsync(input);
+        Assert.False(result.IsSuccess);
+        Assert.Contains(occupied.WorkDate.ToString("dd.MM.yyyy"), result.Error.Message);
 
         var entries = Success(await worker.LoadAsync("mine", Monday, Monday.AddDays(6))).Entries;
         Assert.Equal(editExisting ? 2 : 1, entries.Count);

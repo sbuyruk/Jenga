@@ -535,51 +535,40 @@ public sealed partial class OvertimeService(IDbContextFactory<ApplicationDbConte
 
     private static async Task<int> SaveEntryCore(ApplicationDbContext db, Actor actor, OvertimeEntryInput input, CancellationToken cancellationToken)
     {
-            if (!input.EndWorkDate.HasValue || input.EndWorkDate.Value.Date == input.WorkDate.Date)
-                return await SaveDayEntry(db, actor, input, cancellationToken);
+        if (input.IntervalError() is string error) throw new RuleException(Error.Validation(error, "Overtime.Validation"));
 
-            Require(input.Intervals.Count == 1, "Gece yarısını aşan çalışma için tek saat aralığı girin.");
-            var interval = input.Intervals[0];
-            var start = input.WorkDate.Date.AddMinutes(interval.StartMinute);
-            var end = input.EndWorkDate.Value.Date.AddMinutes(interval.End.Hour * 60 + interval.End.Minute);
-            Require(end > start && end - start <= TimeSpan.FromHours(24), "Bitiş başlangıçtan sonra olmalı; tek çalışma aralığı 24 saati aşmamalıdır.");
-            var firstId = 0;
-            // Save all calendar-day parts in the same transaction; a conflict must roll back every part.
-            while (start < end)
-            {
-                var until = end < start.Date.AddDays(1) ? end : start.Date.AddDays(1);
-                var day = new OvertimeEntryInput
-                {
-                    PersonelId = input.PersonelId,
-                    Id = firstId == 0 ? input.Id : 0,
-                    Version = firstId == 0 ? input.Version : [],
-                    WorkDate = start.Date, Reason = input.Reason, Submit = input.Submit, NotifyByEmail = input.NotifyByEmail,
-                    Intervals = [new OvertimeTimeInput
-                    {
-                        Start = TimeOnly.FromDateTime(start), End = TimeOnly.FromDateTime(until),
-                        EndsNextDay = until.Date > start.Date
-                    }]
-                };
-                var id = await SaveDayEntry(db, actor, day, cancellationToken);
-                if (firstId == 0) firstId = id;
-                start = until;
-            }
-            return firstId;
+        var intervals = input.Intervals.OrderBy(x => x.StartMinute).Select(x => new OvertimeInterval
+        {
+            StartMinute = x.StartMinute, EndMinute = Math.Min(input.GetEndMinute(x), 1440)
+        }).ToList();
+        var firstId = await SaveDayEntry(db, actor, input, intervals, cancellationToken);
+        var lastDay = input.LastWorkDate;
+        if (lastDay == input.WorkDate.Date) return firstId;
+
+        // Çakışmayan aralıklardan yalnızca biri gece yarısını aşabilir. İki gün aynı işlemde kaydedilir.
+        var nextDay = new OvertimeEntryInput
+        {
+            PersonelId = input.PersonelId, WorkDate = lastDay, Reason = input.Reason,
+            Submit = input.Submit, NotifyByEmail = input.NotifyByEmail
+        };
+        var remaining = input.Intervals.Max(input.GetEndMinute) - 1440;
+        try
+        {
+            await SaveDayEntry(db, actor, nextDay, [new() { StartMinute = 0, EndMinute = remaining }], cancellationToken);
+        }
+        catch (RuleException ex)
+        {
+            throw new RuleException(ex.Error with { Message = $"{lastDay:dd.MM.yyyy}: {ex.Message}" });
+        }
+        return firstId;
     }
 
-    private static async Task<int> SaveDayEntry(ApplicationDbContext db, Actor actor, OvertimeEntryInput input, CancellationToken cancellationToken)
+    private static async Task<int> SaveDayEntry(ApplicationDbContext db, Actor actor, OvertimeEntryInput input,
+        List<OvertimeInterval> intervals, CancellationToken cancellationToken)
     {
         var personelId = input.PersonelId ?? actor.Id;
         await RequireEntryAccess(db, actor, personelId, cancellationToken);
         Require(!string.IsNullOrWhiteSpace(input.Reason) && input.Reason.Trim().Length <= 2000, "Çalışma sebebi zorunludur ve en fazla 2000 karakter olabilir.");
-        Require(input.Intervals.Count is > 0 and <= 12, "Bir gün için 1–12 çalışma aralığı girin.");
-        var intervals = input.Intervals.OrderBy(x => x.StartMinute).ToList();
-        foreach (var interval in intervals)
-        {
-            Require(interval.EndMinute > interval.StartMinute && interval.EndMinute - interval.StartMinute <= 1440, "Bitiş başlangıçtan sonra olmalı; aralık 24 saati aşmamalıdır.");
-            Require(interval.EndMinute <= 1440, "Çalışma aralığının başlangıç ve bitiş tarihlerini kontrol edin.");
-        }
-        Require(!intervals.Zip(intervals.Skip(1)).Any(x => x.First.EndMinute > x.Second.StartMinute), "Çalışma aralıkları çakışamaz.");
         if (input.WorkDate.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday))
         {
             var holidayStarts = await PublicHolidayStartMinutesAsync(db, input.WorkDate.Date, input.WorkDate.Date, cancellationToken);
@@ -655,7 +644,7 @@ public sealed partial class OvertimeService(IDbContextFactory<ApplicationDbConte
         entry.NotifyByEmail = input.NotifyByEmail;
         entry.ReviewReason = null;
         db.OvertimeIntervals.RemoveRange(entry.Intervals);
-        entry.Intervals = intervals.Select(x => new OvertimeInterval { StartMinute = x.StartMinute, EndMinute = x.EndMinute }).ToList();
+        entry.Intervals = intervals;
         if (isNew) db.OvertimeEntries.Add(entry);
         else db.Entry(entry).Property(x => x.Reason).IsModified = true;
         await db.SaveChangesAsync(cancellationToken);

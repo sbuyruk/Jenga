@@ -125,8 +125,57 @@ public sealed class OvertimeReportTests
         });
     }
 
-    [Fact]
-    public async Task DelegatedEntryCanContinueAfterDraftAndSubmissionThenCloseWithoutKeepingTheSelection()
+    [Theory]
+    [InlineData(true, "6 saat")]
+    [InlineData(false, "4 saat")]
+    public async Task EarlierEndTimeShowsTheNextDayAndCountsOnlyWorkedHours(bool extraRange, string expectedDuration)
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton<IToastService, ToastService>();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new TestRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var model = new OvertimeEntryInput { WorkDate = new(2026, 12, 29), Reason = "Gece görevi" };
+            if (extraRange) model.Intervals.Add(new());
+            var modal = new OvertimeEntryEditModal();
+            typeof(OvertimeEntryEditModal).GetProperty("ToastService", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(modal, provider.GetRequiredService<IToastService>());
+            var root = renderer.BeginRenderingComponent(modal, ParameterView.FromDictionary(new Dictionary<string, object?>
+            {
+                [nameof(modal.Model)] = model, [nameof(modal.IsOpen)] = true
+            }));
+            await root.QuiescenceTask;
+            var setTime = typeof(OvertimeEntryEditModal).GetMethod("SetTime", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            setTime.Invoke(modal, [model.Intervals.Last(), true, new ChangeEventArgs { Value = "22:00" }]);
+            setTime.Invoke(modal, [model.Intervals.Last(), false, new ChangeEventArgs { Value = "02:00" }]);
+            await modal.SetParametersAsync(ParameterView.Empty);
+            var html = WebUtility.HtmlDecode(root.ToHtmlString());
+            Assert.Contains($">{expectedDuration}</strong>", html);
+            Assert.Equal(model.WorkDate.AddDays(extraRange ? 0 : 1), model.EndWorkDate);
+            Assert.Single(Regex.Matches(html, "Ertesi güne sarkıyor"));
+            Assert.Contains("bg-info-subtle text-info-emphasis", html);
+            Assert.Contains("30.12.2026 02:00", html);
+            Assert.Equal(model.WorkDate.AddDays(1), model.LastWorkDate);
+
+            setTime.Invoke(modal, [model.Intervals.Last(), false, new ChangeEventArgs { Value = "00:00" }]);
+            await modal.SetParametersAsync(ParameterView.Empty);
+            html = WebUtility.HtmlDecode(root.ToHtmlString());
+            Assert.DoesNotContain("Ertesi güne sarkıyor", html);
+            Assert.Contains("Gece yarısında bitiyor", html);
+
+            setTime.Invoke(modal, [model.Intervals.Last(), false, new ChangeEventArgs { Value = "23:00" }]);
+            await modal.SetParametersAsync(ParameterView.Empty);
+            html = WebUtility.HtmlDecode(root.ToHtmlString());
+            Assert.DoesNotContain("Ertesi güne sarkıyor", html);
+            Assert.DoesNotContain("Gece yarısında bitiyor", html);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DelegatedEntryCanContinueAfterDraftAndSubmissionThenCloseWithoutKeepingTheSelection(bool extraRange)
     {
         var services = new ServiceCollection().AddLogging();
         services.AddSingleton<IJSRuntime, TestJs>();
@@ -178,8 +227,9 @@ public sealed class OvertimeReportTests
             Assert.Matches("""id="ot-entry-continue"[^>]*checked""", Html());
 
             Edit().Reason = "İkinci görev";
-            Edit().EndWorkDate = Edit().WorkDate.AddDays(1);
-            Edit().Intervals[0].End = new(1, 0);
+            if (extraRange) Edit().Intervals.Add(new() { Start = new(22, 0) });
+            else Edit().EndWorkDate = Edit().WorkDate.AddDays(1);
+            Edit().Intervals.Last().End = new(1, 0);
             await Save(true, true);
             Assert.Equal(first.WorkDate.AddDays(3), Edit().WorkDate);
             Assert.Equal([7], Edit().PersonelIds);
@@ -206,7 +256,7 @@ public sealed class OvertimeReportTests
         var original = new OvertimeEntryInput
         {
             PersonelIds = [7, 8], Reason = "Gece görevi", WorkDate = new(2026, 12, 10), EndWorkDate = new(2026, 12, 11),
-            Intervals = [new() { Start = new(20, 0), End = TimeOnly.MinValue, EndsNextDay = true }]
+            Intervals = [new() { Start = new(20, 0), End = TimeOnly.MinValue }]
         };
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         var type = typeof(OvertimePage);

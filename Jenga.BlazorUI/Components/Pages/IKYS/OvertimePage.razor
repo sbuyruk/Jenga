@@ -188,7 +188,9 @@
     {
         _edit = new() { Id = entry.Id, PersonelId = entry.PersonelId, Version = entry.Version.ToArray(), WorkDate = entry.WorkDate, Reason = entry.Reason,
             NotifyByEmail = entry.NotifyByEmail,
-            Intervals = entry.Intervals.Select(x => new OvertimeTimeInput { Start = TimeOnly.FromTimeSpan(TimeSpan.FromMinutes(x.StartMinute)), End = TimeOnly.FromTimeSpan(TimeSpan.FromMinutes(x.EndMinute % 1440)), EndsNextDay = x.EndMinute >= 1440 }).ToList() };
+            Intervals = entry.Intervals.OrderBy(x => x.StartMinute).Select(x => new OvertimeTimeInput { Start = TimeOnly.FromTimeSpan(TimeSpan.FromMinutes(x.StartMinute)), End = TimeOnly.FromTimeSpan(TimeSpan.FromMinutes(x.EndMinute % 1440)) }).ToList() };
+        if (entry.Intervals.Any(x => x.StartMinute == 0 && x.EndMinute == 1440))
+            _edit.EndWorkDate = entry.WorkDate.AddDays(1);
         _editing = true;
     }
     private void CloseEntry()
@@ -220,7 +222,8 @@
             }
             _editing = false;
             _start = _edit.WorkDate < _start ? _edit.WorkDate : _start;
-            _end = (_edit.EndWorkDate ?? _edit.WorkDate) > _end ? (_edit.EndWorkDate ?? _edit.WorkDate) : _end;
+            var lastDay = _edit.LastWorkDate;
+            if (lastDay > _end) _end = lastDay;
             ToastService.ShowSuccess(savedCount > 1
                 ? submit ? $"{savedCount} personelin mesai kaydı yönetici onayına gönderildi." : $"{savedCount} personelin mesai kaydı taslak olarak kaydedildi."
                 : submit ? "Kayıt yöneticiye gönderildi." : "Taslak kaydedildi.");
@@ -233,10 +236,6 @@
                 return;
             }
 
-            var lastDay = (_edit.EndWorkDate ?? _edit.WorkDate).Date;
-            // Tam gece yarısında biten mesai için ertesi güne kayıt açılmaz.
-            if (lastDay > _edit.WorkDate.Date && _edit.Intervals[0].End == TimeOnly.MinValue)
-                lastDay = _edit.WorkDate.Date;
             if (lastDay == DateTime.MaxValue.Date) return;
             _edit = new()
             {

@@ -153,15 +153,43 @@ public sealed class OvertimeEntryInput
     public bool Submit { get; set; }
     public bool NotifyByEmail { get; set; } = true;
     public List<OvertimeTimeInput> Intervals { get; set; } = [new()];
+
+    // Bitiş tarihi yalnızca ilk aralığa aittir. Ek aralıklar da çalışma gününde başlar.
+    public int GetEndMinute(OvertimeTimeInput interval)
+    {
+        var nextDay = interval.EndsNextDay || (interval == Intervals[0] && EndWorkDate?.Date > WorkDate.Date);
+        return interval.End.Hour * 60 + interval.End.Minute + (nextDay ? 1440 : 0);
+    }
+
+    public DateTime LastWorkDate => Intervals.Any(x => GetEndMinute(x) > 1440) ? WorkDate.Date.AddDays(1) : WorkDate.Date;
+
+    public string? IntervalError()
+    {
+        if (Intervals.Count is < 1 or > 12) return "Bir gün için 1–12 çalışma aralığı girin.";
+        if (EndWorkDate is DateTime end && (end.Date - WorkDate.Date).Days is < 0 or > 1)
+            return "Bitiş tarihi çalışma günü veya ertesi gün olmalıdır.";
+
+        var previousEnd = 0;
+        foreach (var interval in Intervals.OrderBy(x => x.StartMinute))
+        {
+            var endMinute = GetEndMinute(interval);
+            if (endMinute - interval.StartMinute is <= 0 or > 1440)
+                return "Bitiş başlangıçtan sonra olmalı ve tek çalışma aralığı 24 saati aşmamalıdır.";
+            if (interval.StartMinute < previousEnd) return "Çalışma aralıkları çakışamaz.";
+            if (endMinute > 1440 && WorkDate.Date == DateTime.MaxValue.Date)
+                return "Çalışmanın bittiği tarih geçersiz.";
+            previousEnd = endMinute;
+        }
+        return null;
+    }
 }
 
 public sealed class OvertimeTimeInput
 {
     public TimeOnly Start { get; set; } = new(17, 0);
     public TimeOnly End { get; set; } = new(19, 0);
-    public bool EndsNextDay { get; set; }
+    public bool EndsNextDay => End < Start;
     public int StartMinute => Start.Hour * 60 + Start.Minute;
-    public int EndMinute => End.Hour * 60 + End.Minute + (EndsNextDay ? 1440 : 0);
 }
 
 public sealed record OvertimeWeek(DateTime Monday, int NormalMinutes, int GrossMinutes, int RestMinutes, int OvertimeMinutes);
